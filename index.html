@@ -1,0 +1,2081 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>野菜コーナーのキャラクターシグナル</title>
+<meta name="claude:search" content="スーパーの野菜売り場を立体で再現し、キャラクターが描かれたパッケージから届く視線の範囲（キャラクターシグナル）と、その重なり（シグナルポイント）を見せる3Dページ。客の目線や店内マップ、コーナーごとの正面図で売り場を見回し、商品をクリックするとパッケージの拡大写真と、キャラクターの名前・パッケージに対する割合・視認領域（cm）などの詳細が出る。商品は写真から起こした立体や簡単な模型で棚に並ぶ。">
+<style>
+/* イズミヤの野菜コーナー（売り場図 2026/12/8）を立体で再現する。
+   商品は表と裏の写真を貼った板。キャラクターが載っているパッケージだけが
+   キャラクターシグナル（CS）を発し、キャラ付きパッケージどうしのシグナルが交わる所を一点で示す＝シグナルポイント。
+   形は視点ごとに1つ：店内マップ＝床の円、客視点＝光る商品と光の柱、コーナー＝半球 */
+:root{--paper:#f4f2ee;--ink:#1d2329;--sub:#6b6457;--line:#d9d3c7;--cs:#c9452c;--pt:#2f6fd6}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--paper);color:var(--ink);font:13px/1.5 system-ui,"Hiragino Sans",sans-serif}
+#stage{position:fixed;inset:0}
+#stage canvas{display:block;width:100%;height:100%}
+.panel{position:fixed;background:#fffdf9ee;border:1px solid var(--line);border-radius:10px;padding:12px 14px;backdrop-filter:blur(6px)}
+#legend{left:14px;top:14px;width:280px}
+h1{font-size:15px;margin:0 0 2px}
+#count{font-size:12px;color:var(--sub);margin:0 0 10px;font-variant-numeric:tabular-nums}
+.row{display:flex;align-items:center;gap:8px;margin:4px 0}
+.row label{display:flex;align-items:center;gap:8px;cursor:pointer;flex:1}
+.row small{color:var(--sub)}
+.sw{width:14px;height:14px;flex:none;border-radius:50%}
+.sw.cs{border:2px solid var(--cs);box-shadow:inset 0 0 0 3px #fff,inset 0 0 0 5px #e8a596}
+.sw.pt{background:var(--pt);opacity:.6;width:14px;height:12px;border-radius:0;clip-path:polygon(50% 0,100% 100%,0 100%)}
+.stack{margin:10px 0 2px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:#fff}
+.stack .t{display:flex;justify-content:space-between;align-items:center;font-size:12px;margin-bottom:2px}
+.stack .ends{display:flex;justify-content:space-between;font-size:11px;color:var(--sub)}
+.stack button{min-height:28px;padding:2px 8px;font-size:12px}
+hr{border:0;border-top:1px solid var(--line);margin:10px 0}
+.views{display:flex;gap:6px;flex-wrap:wrap}
+button{font:inherit;color:inherit;background:#fff;border:1px solid #cfc6b4;border-radius:7px;padding:6px 10px;cursor:pointer;min-height:32px}
+button:hover{border-color:var(--ink)}
+button[aria-pressed=true]{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+button:focus-visible,input:focus-visible{outline:2px solid var(--cs);outline-offset:2px}
+.slider{display:grid;grid-template-columns:auto 1fr auto;gap:8px;align-items:center;margin-top:8px}
+.slider output{font-variant-numeric:tabular-nums;color:var(--sub)}
+input[type=range]{width:100%;accent-color:var(--ink)}
+#info{right:14px;top:14px;width:270px}
+#info[hidden]{display:none}
+#info h2{font-size:15px;margin:0 0 2px}
+#info .where{font-size:12px;color:var(--sub);margin:0 0 10px}
+#info .big{font-size:22px;font-variant-numeric:tabular-nums;color:var(--cs);font-weight:600}
+#info ul{margin:6px 0 0;padding-left:18px;font-size:12px}
+.kari{display:inline-block;font-size:11px;border:1px solid var(--sub);color:var(--sub);border-radius:4px;padding:0 5px;margin-left:6px;vertical-align:2px}
+#tags{position:fixed;inset:0;pointer-events:none}
+.tag{position:absolute;transform:translate(-50%,-100%);font-size:12px;line-height:1.3;text-align:center;color:var(--ink);text-shadow:0 0 3px #f4f2ee,0 0 3px #f4f2ee,0 0 3px #f4f2ee;white-space:nowrap}
+.tag b{display:block;font-weight:600}
+.tag span{font-variant-numeric:tabular-nums;color:var(--cs)}
+#tip{position:fixed;pointer-events:none;background:var(--ink);color:var(--paper);font-size:12px;padding:3px 8px;border-radius:5px;transform:translate(10px,10px)}
+#tip[hidden]{display:none}
+#legend .cap{font-size:11px;color:var(--sub);margin:10px 0 4px;letter-spacing:.04em}
+.zones{display:flex;gap:5px;flex-wrap:wrap}
+.zones button{font-size:12px;padding:4px 8px;min-height:30px}
+.zones button i{font-style:normal;color:var(--cs);margin-left:4px;font-variant-numeric:tabular-nums}
+.zones button[aria-pressed=true] i{color:#ffb4a4}
+#more{display:none;width:100%;margin-top:8px}
+#info .close{position:absolute;right:6px;top:6px;border:0;background:none;font-size:18px;line-height:1;padding:6px 8px;min-height:0;color:var(--sub)}
+@media (max-width:640px){
+  #legend{left:8px;right:8px;top:auto;bottom:8px;width:auto;max-height:55vh;overflow:auto;padding:10px 12px}
+  #legend h1{font-size:14px}
+  #legend .cap{margin:8px 0 4px}
+  .zones{flex-wrap:nowrap;overflow-x:auto;padding-bottom:2px;-webkit-overflow-scrolling:touch}
+  .zones button{flex:none}
+  #more{display:block}
+  #opts{display:none}
+  #legend.open #opts{display:block}
+  #info{left:8px;right:8px;top:8px;width:auto;max-height:38vh;overflow:auto}
+  #hint{display:none}
+  .tag{font-size:10px}
+}
+/* 商品の詳細（パッケージの拡大） */
+#detail{position:fixed;inset:0;background:#1d2329b3;display:flex;align-items:center;justify-content:center;padding:16px;z-index:10}
+#detail[hidden]{display:none}
+#detail .card{background:var(--paper);border-radius:12px;max-width:980px;width:100%;max-height:100%;overflow:auto;display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);position:relative}
+#detail .pic{background:#e4e0d8;padding:18px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;min-height:360px}
+#detail canvas{max-width:100%;max-height:68vh;display:block}
+#detail .side{display:flex;gap:6px}
+#detail .txt{padding:22px 22px 20px}
+#detail h2{font-size:20px;line-height:1.25;margin:0 30px 2px 0}
+#detail .where{font-size:12px;color:var(--sub);margin:0 0 14px}
+#detail dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:8px 14px;font-size:13px;align-items:baseline}
+#detail dt{color:var(--sub);font-size:12px}
+#detail dd{margin:0;font-variant-numeric:tabular-nums}
+#detail .reach{font-size:30px;font-weight:700;color:var(--cs);line-height:1.1}
+#detail .meter{height:8px;background:#e1dbcf;border-radius:4px;margin-top:4px;overflow:hidden}
+#detail .meter i{display:block;height:100%;background:var(--cs)}
+#detail .note{font-size:11px;color:var(--sub);margin:16px 0 0;line-height:1.6}
+#detail h3{font-size:14px;margin:18px 0 8px;padding-top:14px;border-top:1px solid var(--line)}
+#detail .cmp{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+#detail .cmp figure{margin:0;background:#e4e0d8;border-radius:8px;padding:8px;display:flex;flex-direction:column;align-items:center;gap:6px}
+#detail .cmp canvas{width:100%;height:auto;aspect-ratio:1/1;max-height:none}
+#detail .cmp figcaption{font-size:12px;color:var(--sub);text-align:center;line-height:1.35}
+#detail .cmp figcaption b{display:block;font-size:20px;color:var(--cs);font-variant-numeric:tabular-nums}
+#detail .chart{width:100%;height:auto;margin-top:8px;display:block}
+#detail .chart text{font-size:10px;fill:var(--sub);font-variant-numeric:tabular-nums}
+#detail .verdict{font-size:13px;margin:10px 0 0;line-height:1.6}
+#detail .x{position:absolute;right:8px;top:8px;border:0;background:none;font-size:22px;line-height:1;padding:8px 10px;color:var(--sub);min-height:0}
+@media (max-width:700px){#detail{padding:8px;align-items:stretch}#detail .card{display:block}#detail .pic{min-height:0;padding:12px}#detail canvas{max-height:42vh}#detail .txt{padding:16px}}
+/* 商品名でさがす */
+.search{position:relative;margin:0 0 8px}
+#q{width:100%;font:inherit;padding:7px 10px;border:1px solid #cfc6b4;border-radius:7px;background:#fff;color:var(--ink)}
+#qres{position:absolute;left:0;right:0;top:100%;margin:4px 0 0;padding:4px;list-style:none;background:#fff;border:1px solid var(--line);border-radius:8px;max-height:300px;overflow:auto;z-index:5;box-shadow:0 6px 18px #0002}
+#qres[hidden]{display:none}
+#qres button{width:100%;text-align:left;border:0;border-radius:5px;min-height:0;padding:6px 8px;display:block;background:none}
+#qres button:hover,#qres button:focus-visible{background:#f1ede5}
+#qres small{display:block;color:var(--sub);font-size:11px}
+#qres .c{display:inline-block;font-size:10px;color:#fff;background:var(--cs);border-radius:4px;padding:0 4px;margin-left:6px;vertical-align:1px}
+#qres .none{padding:6px 8px;color:var(--sub);font-size:12px}
+@media (max-width:640px){#qres{position:static;max-height:28vh;box-shadow:none}}
+#hint{position:fixed;left:50%;bottom:12px;transform:translateX(-50%);font-size:12px;color:var(--sub);background:#f4f2eecc;padding:2px 8px;border-radius:5px;max-width:calc(100% - 640px);text-align:center}
+@media (max-width:1100px){#hint{max-width:calc(100% - 340px)}}
+/* 移動のボタン（押している間だけ動く） */
+#pad{position:fixed;right:14px;bottom:14px;display:flex;flex-direction:column;align-items:center;gap:6px;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#pad .walk{display:grid;grid-template-columns:repeat(3,46px);grid-auto-rows:46px;gap:4px}
+#pad .walk[hidden]{display:none}
+#pad .walk button{padding:0;font-size:18px;background:#fffdf9ee;touch-action:none}
+#pad .walk button[data-h=b]{grid-column:2}
+#pad .walk button.on{background:var(--ink);color:var(--paper)}
+#pad #reset{background:#fffdf9ee;font-size:12px;width:100%}
+@media (max-width:640px){#pad{right:8px;flex-direction:row;align-items:stretch;gap:4px}#pad .walk{grid-template-columns:repeat(4,42px);grid-auto-rows:42px}#pad .walk button[data-h=b]{grid-column:auto}#pad .walk button[data-h=r]{order:4}#pad #reset{width:auto;padding:0 8px}}
+</style>
+<script type="importmap">{"imports":{"three":"https://unpkg.com/three@0.160.0/build/three.module.js","three/addons/":"https://unpkg.com/three@0.160.0/examples/jsm/"}}</script>
+</head>
+<body>
+<div id="stage"></div>
+<div id="tags"></div>
+<section class="panel" id="legend">
+  <h1>野菜コーナーのキャラクターシグナル</h1>
+  <p id="count"></p>
+  <div class="search">
+    <input id="q" type="search" placeholder="商品名でさがす（例：ピーマン）" aria-label="商品名でさがす" autocomplete="off" aria-controls="qres">
+    <ul id="qres" hidden aria-label="さがした結果"></ul>
+  </div>
+  <p class="cap">売り場全体</p>
+  <div class="views">
+    <button id="vEye" aria-pressed="true">客視点</button>
+    <button id="vMap" aria-pressed="false">店内マップ</button>
+  </div>
+  <div class="stack">
+    <div class="t"><b>積んだ数：売り場どおり</b><button id="stackPlay">1個 → 売り場どおり を見る</button></div>
+    <input id="stackT" type="range" min="0" max="1" step="0.01" value="1" aria-label="積んだ数（1個だけ〜売り場どおり）">
+    <div class="ends"><span>1個だけ</span><span id="stackV">売り場どおり</span></div>
+  </div>
+  <p class="cap">コーナーを正面から（小規模なシグナル）</p>
+  <div class="zones" id="zones"></div>
+  <button id="more" aria-expanded="false">表示の設定</button>
+  <div id="opts">
+  <hr>
+  <div class="row"><label><input type="checkbox" id="lcs" checked><span class="sw cs"></span>キャラクターシグナル</label><small id="csHint">床の円＝届く距離</small></div>
+  <div class="row"><label><input type="checkbox" id="lpt" checked><span class="sw pt"></span>シグナルポイント</label><small>シグナルどうしが交わる所</small></div>
+  <div class="row"><label><input type="checkbox" id="ltag" checked>商品名と距離を出す</label></div>
+  <div class="row"><label><input type="checkbox" id="lfade">キャラのない商品を薄くする</label></div>
+  <div class="slider"><span id="scaleL">届く距離の倍率</span><input id="scale" type="range" min="0.1" max="2" step="0.05" value="1"><output id="scaleV"></output></div>
+  </div>
+</section>
+<section class="panel" id="info" hidden></section>
+<div id="detail" role="dialog" aria-modal="true" aria-label="商品の詳細" hidden></div>
+<div id="tip" hidden></div>
+<div id="hint"></div>
+<div id="pad">
+  <div class="walk" role="group" aria-label="歩く">
+    <button data-h="l" aria-label="左を向く" title="左を向く（← または Q）">↶</button><button data-h="f" aria-label="前へ進む" title="前へ進む（↑ または W）">▲</button><button data-h="r" aria-label="右を向く" title="右を向く（→ または E）">↷</button>
+    <button data-h="b" aria-label="後ろへ下がる" title="後ろへ下がる（↓ または S）">▼</button>
+  </div>
+  <button id="reset">視点を戻す</button>
+</div>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+
+// ================= 売り場図から写したデータ =================
+// 座標は売り場図（PDF を幅 1545px にしたとき）のピクセル。島の図は切り抜いた画像の座標で写したので、ここで変換する
+const S = 0.0074;                       // 図の 1px ＝ 0.0074 m（中央の島の枠の長さを 3.6 m と仮定）
+const CROP = { top: [220, 210, 0.4], mid: [110, 670, 0.475], bot: [70, 1190, 0.52] };
+const at = (c, x, y) => [CROP[c][0] + x * CROP[c][2], CROP[c][1] + y * CROP[c][2]];
+const W = ([x, y]) => [(x - 640) * S, (y - 1000) * S];   // 図 → 床の x・z（m）。図の上が奥（−z）
+
+// 島・台（図の座標の長方形）
+const ISLANDS = [
+  [230, 238, 968, 538],          // 上の島（ごぼう・芋）
+  [331, 770, 827, 1069], [172, 827, 331, 1029], [827, 805, 970, 1026],   // 中の島と左右の端
+  [299, 1273, 749, 1629], [122, 1367, 299, 1544], // 右のトマトの台（図の [749,1263]–[1100,1731]）は、大きな柱と4段のひな壇で別に作る
+];
+// トマトの台（図の座標）と、その真ん中の大きな柱（ユーザーの指定で台の中央の枠が交わる所をおおう）
+const TOMATO_AREA = [749, 1263, 1100, 1731], TOMATO_PILLAR = [785, 1365, 935, 1635];
+// 赤い枠（商品の背中合わせの仕切り）
+const FRAMES = [
+  [[358, 245], [358, 537]], [[358, 432], [962, 432]],
+  [[330, 740], [330, 1085]], [[817, 703], [817, 1063]], [[330, 918], [817, 918]],
+  [[297, 1270], [297, 1630]], [[297, 1443], [745, 1443]], [[745, 1443], [745, 1540]],
+  // トマトの台の中の枠（[868,1272]–[868,1505] など）は、柱と4段のひな壇に置きかえた
+];
+// 島の商品：[名前, 図, x, y, 向き]  向き n=奥 s=手前 w=左 e=右 b=丸カゴ
+const ISLAND_ITEMS = [
+  // 上の島
+  ['洗いごぼう', 'top', 410, 170, 'n'], ['カットごぼう 洗', 'top', 510, 170, 'n'], ['カットごぼう 土', 'top', 615, 170, 'n'],
+  ['そむりえーず なると金時', 'top', 750, 165, 'n'], ['シルクスイート 袋', 'top', 910, 165, 'n'],
+  ['下ゆで野菜 筑前煮用', 'top', 515, 315, 'n'], ['なると金時 袋', 'top', 757, 310, 'n'], ['紅優甘', 'top', 912, 305, 'n'],
+  ['芋炊きたれ', 'top', 513, 435, 'n'], ['なると金時 バラ', 'top', 755, 435, 'n'], ['おやついも', 'top', 912, 432, 'n'], ['干し芋各種', 'top', 833, 530, 'n'],
+  ['かね正', 'top', 830, 680, 's'], ['かね正', 'top', 190, 430, 'w'],
+  // 中の島
+  ['男爵', 'mid', 560, 280, 'n'], ['北海こがね 袋', 'mid', 745, 285, 'n'], ['三浦さんの人参', 'mid', 935, 280, 'n'], ['長芋', 'mid', 1127, 275, 'n'], ['玉ねぎ 大袋', 'mid', 1367, 270, 'n'],
+  ['メークイン', 'mid', 558, 380, 'n'], ['北海こがね 大袋', 'mid', 743, 383, 'n'], ['人参3本袋', 'mid', 933, 382, 'n'], ['淡路島玉ねぎ 3p', 'mid', 1127, 380, 'n'], ['玉ねぎ 3p', 'mid', 1367, 378, 'n'],
+  ['キタアカリ', 'mid', 558, 483, 'n'], ['北海こがね バラ', 'mid', 745, 478, 'n'], ['人参 1P', 'mid', 933, 480, 'n'], ['玉ねぎ バラ', 'mid', 1367, 475, 'n'],
+  ['白ねぎ 束', 'mid', 610, 580, 's'], ['おでんつゆ', 'mid', 843, 580, 's'], ['送付きのこ 原木栽培', 'mid', 1030, 580, 's'], ['まいたけ HP', 'mid', 1212, 578, 's'],
+  ['安土信長ねぎ', 'mid', 557, 733, 's'], ['葱王', 'mid', 698, 733, 's'], ['送付大根・ねぎ', 'mid', 815, 733, 's'], ['大かぶら', 'mid', 957, 733, 's'],
+  ['きのこご飯の素', 'mid', 1074, 733, 's'], ['まいたけ', 'mid', 1213, 725, 's'],
+  ['ぶなしめじ', 'mid', 1407, 725, 's', { low: true }],   // 図面の黄色の枠：下の段（仕切りの柱の横なので上の段にはしない）
+  ['カワカミさんのれんこん', 'mid', 220, 550, 'w'], ['うまなべシリーズ', 'mid', 1565, 515, 'e'],
+  ['徳島れんこん', 'mid', 200, 125, 'b'], ['国産かぼちゃ', 'mid', 130, 265, 'b'], ['かぼちゃ ブロック・スライス', 'mid', 405, 255, 'b'],
+  ['里芋', 'mid', 127, 848, 'b'], ['越前さといも', 'mid', 270, 833, 'b'], ['磨き里芋', 'mid', 405, 835, 'b'], ['生産者指定 白ねぎ', 'mid', 340, 962, 'b'],
+  ['どんこ生椎茸 2L2p', 'mid', 1570, 195, 'b'], ['どんこ生椎茸', 'mid', 1843, 215, 'b'], ['えのき 少量', 'mid', 1570, 815, 'b'], ['えのき', 'mid', 1855, 815, 'b'], ['なめ茸', 'mid', 1720, 940, 'b'],
+  // 下の島
+  ['春キャベツ', 'bot', 530, 280, 'n'], ['小松菜', 'bot', 770, 280, 'n'], ['なす 3本', 'bot', 1015, 270, 'n'], ['ピーマン 大袋', 'bot', 1205, 280, 'n'],
+  ['スナップえんどう', 'bot', 690, 430, 'n'], ['ネバリスター 大和芋', 'bot', 847, 430, 'n'], ['有機栽培 細切り筍水煮', 'bot', 1205, 425, 'n'],
+  ['きゅうり', 'bot', 538, 600, 's'], ['パプリカ 黄', 'bot', 703, 600, 's'], ['アスパラ', 'bot', 1016, 598, 's'],
+  ['きゅうり 3本袋', 'bot', 537, 735, 's'], ['パプリカ 赤', 'bot', 706, 760, 's'], ['アボカド', 'bot', 848, 740, 's'], ['トマトパック', 'bot', 1012, 740, 's'], ['ミニトマト', 'bot', 1205, 735, 's'],
+  ['アメーラルビンズ', 'bot', 1685, 195, 'e'], ['スイートベル', 'bot', 1815, 197, 'e'], ['スイートベル', 'bot', 1922, 197, 'e'],
+  ['送付ミニトマト', 'bot', 1693, 340, 'e'], ['アンジェレ（小）', 'bot', 1787, 340, 'e'], ['スウィーテル', 'bot', 1887, 342, 'e'],
+  ['ミニトマト イエロー・オレンジ・グリーン', 'bot', 1595, 490, 'e'], ['高リコピントマト', 'bot', 1688, 535, 'e'], ['アンジェレ（小）', 'bot', 1787, 540, 'e'], ['アンジェレ', 'bot', 1884, 555, 'e'], ['カラフルミニトマト', 'bot', 1593, 575, 'e'],
+  ['トマト 2p', 'bot', 1570, 725, 's'], ['トマトパック', 'bot', 1590, 965, 's'], ['トマト 1玉', 'bot', 1820, 970, 's'],
+  ['ブロッコリー', 'bot', 215, 510, 'w'], ['ブロッコリー 1/2', 'bot', 385, 425, 'w'], ['カリフラワー', 'bot', 388, 595, 'w'],
+  ['ズッキーニ', 'bot', 290, 118, 'b'], ['春キャベツ 1/2', 'bot', 140, 255, 'b'], ['菜の花', 'bot', 395, 260, 'b'], ['ブラウンマッシュルーム', 'bot', 120, 758, 'b'], ['マッシュルーム 少量', 'bot', 375, 760, 'b'],
+];
+// 壁の多段ケース：棚割り4枚を上から順に右の壁へ並べる（長さは図に書かれた尺。最後の1枚は図の幅から推定）
+// [名前, 棚割り, x, y]（棚割りの画像の座標。y の位置で段を決める：上が最上段）
+const WALL_STRIPS = [
+  { len: 12, w: 1025, y0: 95, y1: 460, name: 'もやし・簡便' },
+  { len: 12, w: 950, y0: 40, y1: 400, name: '薬味・葉物' },
+  { len: 16, w: 1325, y0: 70, y1: 440, name: 'きのこ・大型・一般' },
+  { len: 18, w: 1490, y0: 25, y1: 440, name: 'サラダ' },
+];
+const WALL_ITEMS = [
+  ['国産ぜんまい', 0, 50, 130], ['国産山菜', 0, 90, 130], ['国産水煮', 0, 130, 130], ['国産わらび', 0, 170, 125], ['きんぴら蓮根', 0, 225, 125], ['さつま芋', 0, 300, 125],
+  ['もやし炒め', 0, 368, 130], ['ナムルの素', 0, 395, 130], ['野菜炒め', 0, 420, 130], ['大豆もやし', 0, 470, 125], ['無限もやし', 0, 548, 130], ['野菜炒めセット', 0, 630, 125], ['カット白菜', 0, 740, 125], ['白髪ねぎ・薬味ねぎ', 0, 915, 125],
+  ['大豆水煮', 0, 70, 190], ['ミネストローネ', 0, 155, 185], ['ささがき牛蒡', 0, 230, 190], ['里芋のうま煮', 0, 315, 185], ['大豆もやし', 0, 375, 190], ['鍋もやし', 0, 455, 195],
+  ['おてつだいMix 白菜ときのこ', 0, 590, 190], ['カットキャベツ', 0, 740, 190], ['きざみ白ネギ', 0, 860, 190], ['きざみ薬味ねぎ', 0, 940, 185],
+  ['カワカミレンコンスライス', 0, 110, 260], ['粗剥き里芋', 0, 232, 250], ['皮付きじゃが芋', 0, 310, 255], ['鍋もやし', 0, 430, 310], ['おてつだいMix ピーマンと玉ねぎ', 0, 590, 255],
+  ['たっぷり野菜', 0, 740, 255], ['きざみ九条ねぎ', 0, 865, 255], ['きざみねぎ 少量', 0, 960, 255],
+  ['水煮筍スライス', 0, 75, 325], ['細切筍', 0, 155, 325], ['筑前煮', 0, 230, 320], ['カレー', 0, 310, 320], ['おてつだいMix キャベツ', 0, 590, 325], ['鍋野菜ミックス', 0, 745, 320], ['きざみねぎ 大', 0, 915, 320],
+  ['水煮筍カット', 0, 110, 410], ['豚汁・けんちん汁', 0, 275, 405], ['緑豆もやし', 0, 430, 410], ['おてつだいMix ニラ', 0, 590, 410], ['鍋野菜セット', 0, 710, 410], ['鍋野菜セット ファミリー', 0, 785, 410], ['きざみねぎ', 0, 915, 410],
+
+  ['大葉 20P', 1, 40, 70], ['大葉 10枚', 1, 85, 70], ['大葉 5枚', 1, 140, 70], ['えごま', 1, 185, 70], ['みょうが', 1, 235, 70], ['ゆず', 1, 290, 70], ['にんにく 少量', 1, 350, 70],
+  ['水煮', 1, 385, 70], ['木の芽', 1, 420, 70], ['辛味大根', 1, 455, 70], ['生わさび', 1, 510, 70], ['すだち', 1, 570, 70], ['ニンニクの芽', 1, 605, 70],
+  ['ツルムラサキ', 1, 660, 70], ['モロヘイヤ', 1, 740, 70], ['しろな', 1, 820, 70], ['みぶな', 1, 895, 70],
+  ['不揃い大葉 袋', 1, 95, 180], ['にら', 1, 250, 165], ['スペイン産にんにく', 1, 360, 140], ['中国産にんにく', 1, 430, 140], ['にんにく M1P', 1, 360, 200], ['プレミアムにんにく', 1, 430, 200],
+  ['みつば', 1, 505, 165], ['せり', 1, 585, 165], ['チンゲン菜', 1, 700, 165], ['春菊', 1, 855, 165],
+  ['白ねぎ', 1, 60, 300], ['わけぎ 袋', 1, 140, 320], ['青ねぎ', 1, 210, 320], ['薬味ねぎ', 1, 290, 320], ['生姜 少量', 1, 355, 280], ['生姜', 1, 430, 280], ['特別栽培生姜', 1, 395, 365],
+  ['豆苗', 1, 545, 270], ['水菜', 1, 545, 345], ['小松菜', 1, 700, 320], ['ほうれん草', 1, 855, 320],
+
+  ['なめこ', 2, 65, 105], ['大粒なめこ', 2, 135, 100], ['きくらげ', 2, 215, 100], ['椎茸 少量', 2, 300, 100], ['いんげん', 2, 385, 100], ['ジャンボいんげん', 2, 460, 100], ['きぬさや', 2, 545, 100],
+  ['大根カット 少量', 2, 710, 105], ['カットふき', 2, 865, 105], ['うすい', 2, 945, 100], ['にがうり', 2, 1200, 100], ['冬瓜', 2, 1290, 100],
+  ['カットエリンギ', 2, 100, 175], ['カットぶな', 2, 265, 175], ['はくさい 1/6', 2, 465, 175], ['大根カット 上', 2, 710, 175], ['キャベツ 1/4玉', 2, 950, 175],
+  ['カラーピーマン', 2, 1100, 170], ['ピーマン 少量', 2, 1160, 170], ['赤ピーマン', 2, 1215, 170], ['ししとう', 2, 1290, 170],
+  ['霜降りひらたけ', 2, 90, 245], ['カットブナ 大', 2, 265, 245], ['はくさい 1/2', 2, 465, 245], ['大根カット 下', 2, 710, 245], ['キャベツ 1/2玉', 2, 950, 260],
+  ['なす 1P', 2, 1100, 245], ['長なす', 2, 1160, 245], ['米なす', 2, 1215, 245], ['小なす', 2, 1290, 245],
+  ['エリンギ 徳用', 2, 90, 315], ['生椎茸 p', 2, 265, 320], ['なす 5本', 2, 1200, 315],
+  ['エリンギ', 2, 100, 405], ['肉厚生椎茸', 2, 265, 400], ['はくさい 1/4', 2, 465, 390], ['大根', 2, 710, 360], ['キャベツ 1玉', 2, 950, 370], ['ピーマン', 2, 1200, 390],
+
+  ['ハーブ各種・マイクロハーブ', 3, 140, 110], ['カットサラダ', 3, 150, 315],
+  ['ラディッシュ', 3, 335, 75], ['レッドキャベツ', 3, 425, 75], ['レッドオニオン', 3, 510, 75], ['マルチビタミンかいわれ', 3, 600, 75],
+  ['ルッコラ', 3, 335, 150], ['ほうれん草（サラダ）', 3, 425, 150], ['ブロッコリースプラウト', 3, 510, 150], ['レッドキャベツの芽', 3, 605, 150],
+  ['国産レモン 2p', 3, 710, 105], ['国産レモン 1p', 3, 820, 105], ['レモン 1p', 3, 925, 105], ['パセリ', 3, 1025, 100], ['国産パプリカ 黄', 3, 1135, 100], ['サラダセロリー', 3, 1255, 100], ['セロリ', 3, 1390, 100],
+  ['ベビー水菜', 3, 380, 225], ['さくらかいわれ', 3, 560, 225], ['国産レモン 大袋', 3, 745, 225], ['ライム', 3, 860, 225], ['サンチュ', 3, 960, 215], ['国産パプリカ', 3, 1120, 225], ['グリーンリーフ 1/2', 3, 1280, 220], ['グリーンリーフ 1玉', 3, 1420, 220],
+  ['ベビーリーフ', 3, 380, 295], ['ブロッコリースーパースプラウト', 3, 560, 295], ['プリーツレタス', 3, 745, 290], ['シャキシャキレタス', 3, 925, 295], ['サニーレタス 1/2玉', 3, 1115, 295], ['スイートコーン', 3, 1245, 295], ['レタス 1/2', 3, 1395, 290],
+  ['ファミリーベビーミックス', 3, 380, 385], ['かいわれ', 3, 560, 385], ['フリルレタス', 3, 745, 380], ['3種のリーフレタス', 3, 925, 385], ['サニーレタス 1玉', 3, 1115, 380], ['レタス', 3, 1350, 375],
+];
+
+// ================= 場面 =================
+const $ = s => document.querySelector(s);
+const stage = $('#stage');
+const rd = new THREE.WebGLRenderer({ antialias: true });
+rd.setPixelRatio(Math.min(devicePixelRatio, matchMedia('(pointer:coarse)').matches ? 1.5 : 2)); rd.outputColorSpace = THREE.SRGBColorSpace;
+rd.shadowMap.enabled = true; rd.shadowMap.type = THREE.PCFSoftShadowMap;
+// 売り場は動かないので、影は最初に1回だけ描く（毎回描き直すと重い）
+rd.shadowMap.autoUpdate = false; rd.shadowMap.needsUpdate = true;
+stage.append(rd.domElement);
+const scene = new THREE.Scene(); scene.background = new THREE.Color('#e9e4dc');
+const FOG = new THREE.Fog('#e9e4dc', 14, 48); scene.fog = FOG;
+rd.toneMapping = THREE.ACESFilmicToneMapping; rd.toneMappingExposure = 1.05;
+{ const pm = new THREE.PMREMGenerator(rd); scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture; scene.environmentIntensity = 0.55; }
+// 客視点＝遠近のあるカメラ、店内マップ＝真上から平らに見下ろすカメラ
+const pcam = new THREE.PerspectiveCamera(55, 1, 0.05, 150), ocam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 200);
+const ctlP = new OrbitControls(pcam, rd.domElement); ctlP.enableDamping = true; ctlP.maxPolarAngle = Math.PI * 0.53; ctlP.maxDistance = 30; ctlP.minDistance = 0.3; ctlP.zoomToCursor = true; ctlP.enabled = false;
+const ctlO = new OrbitControls(ocam, rd.domElement); ctlO.enableDamping = true; ctlO.enableRotate = false; ctlO.screenSpacePanning = true;
+ctlO.minZoom = 0.6; ctlO.maxZoom = 12; ctlO.enabled = false; ctlO.zoomToCursor = true;
+ctlP.listenToKeyEvents(window); ctlO.listenToKeyEvents(window); ctlP.keyPanSpeed = ctlO.keyPanSpeed = 14;
+ctlO.mouseButtons = { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN }; ctlO.touches = { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_PAN };
+let cam = pcam, ctl = ctlP;
+scene.add(new THREE.HemisphereLight('#fff6ea', '#bfb3a2', 1.0));
+const sun = new THREE.DirectionalLight('#fff1dc', 1.6); sun.position.set(-5, 14, 7); sun.castShadow = true;
+sun.shadow.mapSize.setScalar(matchMedia('(max-width:640px)').matches ? 1024 : 2048); sun.shadow.bias = -0.0004; Object.assign(sun.shadow.camera, { left: -14, right: 14, top: 14, bottom: -14, far: 45 }); scene.add(sun);
+
+const M = (c, o = {}) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.75, ...o });
+function box(w, h, d, mat, x, y, z, ry = 0) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+  m.position.set(x, y, z); m.rotation.y = ry; m.castShadow = m.receiveShadow = true; scene.add(m); return m;
+}
+// ---- 質感（キャンバスで描いた模様） ----
+const rnd = (a, b) => a + Math.random() * (b - a);
+function tex(w, h, draw, rx = 1, ry = 1) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rx, ry);
+  t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
+}
+// 木目（base＝地の色、板の幅 plank px）
+const wood = (base, dark, plank = 64) => (g, w, h) => {
+  g.fillStyle = base; g.fillRect(0, 0, w, h);
+  for (let y = 0; y < h; y += plank) {
+    g.fillStyle = `rgba(0,0,0,${rnd(0, 0.12)})`; g.fillRect(0, y, w, plank);
+    for (let i = 0; i < 26; i++) {
+      g.strokeStyle = dark; g.globalAlpha = rnd(0.05, 0.22); g.lineWidth = rnd(0.6, 2);
+      const yy = y + rnd(2, plank - 2), amp = rnd(0.5, 3);
+      g.beginPath(); for (let x = 0; x <= w; x += 8) g.lineTo(x, yy + Math.sin(x / rnd(30, 60)) * amp); g.stroke();
+    }
+    g.globalAlpha = 0.35; g.fillStyle = dark; g.fillRect(0, y, w, 1.5); g.globalAlpha = 1;
+  }
+};
+const WOOD_DARK = tex(512, 512, wood('#4a3326', '#1e120b', 64));
+const WOOD_LIGHT = tex(512, 512, wood('#c9a77e', '#8a6644', 85));
+// 床：コンクリート調の灰色タイル。実寸 295×295mm、目地を含めて 300mm ピッチ（1枚の絵＝4×4枚＝1.2m）
+const TILE_PITCH = 0.3;
+const TILE = tex(1024, 1024, (g, w, h) => {
+  const n = 4, s = w / n, joint = Math.max(2, s * 5 / 300);   // 目地 5mm
+  g.fillStyle = '#7a7873'; g.fillRect(0, 0, w, h);             // 目地の色
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+    const x = i * s + joint / 2, y = j * s + joint / 2, t = s - joint, v = rnd(170, 184) | 0;
+    g.fillStyle = `rgb(${v},${v},${v - 3})`; g.fillRect(x, y, t, t);
+    g.save(); g.beginPath(); g.rect(x, y, t, t); g.clip();
+    for (let k = 0; k < 14; k++) {   // コンクリートのむら
+      const r = rnd(20, 90), cx = x + rnd(0, t), cy = y + rnd(0, t), gr = g.createRadialGradient(cx, cy, 0, cx, cy, r);
+      const d = Math.random() < 0.5; gr.addColorStop(0, d ? 'rgba(120,118,112,.13)' : 'rgba(255,255,255,.14)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = gr; g.fillRect(cx - r, cy - r, r * 2, r * 2);
+    }
+    for (let k = 0; k < 260; k++) { g.fillStyle = `rgba(90,88,84,${rnd(0.03, 0.09)})`; g.fillRect(x + rnd(0, t), y + rnd(0, t), rnd(1, 3), rnd(1, 3)); }
+    g.restore();
+  }
+});
+// 壁のケースの前の通路：明るい木目のフローリング（板は通路に沿って長い）
+const FLOOR_WOOD = tex(512, 512, (g, w, h) => {
+  const pw = 64;
+  for (let x = 0; x < w; x += pw) {
+    let y = -rnd(0, 300);
+    while (y < h) {
+      const L = rnd(220, 380), v = rnd(-14, 14);
+      g.fillStyle = `rgb(${150 + v},${126 + v},${98 + v})`; g.fillRect(x, y, pw, L);
+      for (let i = 0; i < 9; i++) {
+        g.strokeStyle = '#7a5a3a'; g.globalAlpha = rnd(0.06, 0.2); g.lineWidth = rnd(0.6, 1.6);
+        const xx = x + rnd(3, pw - 3); g.beginPath(); for (let yy = y; yy <= y + L; yy += 10) g.lineTo(xx + Math.sin(yy / rnd(25, 50)) * 1.5, yy); g.stroke();
+      }
+      g.globalAlpha = 0.55; g.fillStyle = '#6d5236'; g.fillRect(x, y, pw, 1.5); g.globalAlpha = 1;
+      y += L;
+    }
+    g.globalAlpha = 0.5; g.fillStyle = '#6d5236'; g.fillRect(x, 0, 1.5, h); g.globalAlpha = 1;
+  }
+});
+// 柱：明るい木のヘリンボーン
+const HERRING = tex(256, 512, (g, w, h) => {
+  g.fillStyle = '#d8c3a2'; g.fillRect(0, 0, w, h);
+  const bw = 22, bl = 90;
+  for (let row = -2; row < h / bw + 4; row++) for (const side of [0, 1]) {
+    const v = rnd(-16, 12); g.fillStyle = `rgb(${214 + v},${192 + v},${158 + v})`;
+    g.save(); g.translate(side ? w / 2 : w / 2, row * bw); g.rotate(side ? -Math.PI / 4 : Math.PI / 4 + Math.PI);
+    g.fillRect(0, 0, bl, bw - 1.5); g.restore();
+  }
+  g.strokeStyle = 'rgba(120,95,60,.25)'; g.lineWidth = 1; g.beginPath(); g.moveTo(w / 2, 0); g.lineTo(w / 2, h); g.stroke();
+});
+// 値札レール：銀のレールに黄色い値札（1枚＝0.6m に2枚）
+const TAGS = tex(256, 32, (g, w, h) => {
+  g.fillStyle = '#c9ccce'; g.fillRect(0, 0, w, h);
+  g.fillStyle = 'rgba(255,255,255,.5)'; g.fillRect(0, 3, w, 3);
+  for (const x of [30, 158]) {
+    g.fillStyle = '#f1cf3c'; g.fillRect(x, 4, 46, h - 6);
+    g.fillStyle = '#fffbe8'; g.fillRect(x + 4, 9, 38, h - 16);
+    g.fillStyle = '#333'; g.fillRect(x + 22, 13, 16, 7); g.fillRect(x + 7, 12, 10, 2); g.fillRect(x + 7, 17, 12, 2);
+  }
+});
+const tagMat = len => { const t = TAGS.clone(); t.needsUpdate = true; t.repeat.set(Math.max(1, len / 0.6), 1); return M('#fff', { map: t, roughness: 0.4, metalness: 0.2 }); };
+// 籐のカゴ（こげ茶の編み目）
+const WEAVE = tex(256, 128, (g, w, h) => {
+  g.fillStyle = '#2b1d14'; g.fillRect(0, 0, w, h);
+  for (let y = 0; y < h; y += 8) for (let x = -8; x < w; x += 12) {
+    const o = ((y / 8) % 2) * 6, v = rnd(-8, 8);
+    g.fillStyle = `rgb(${84 + v},${60 + v},${42 + v})`;
+    g.beginPath(); g.ellipse(x + o + 5, y + 4, 5.2, 3, 0.25, 0, 7); g.fill();
+    g.fillStyle = 'rgba(255,230,200,.12)'; g.fillRect(x + o + 2, y + 2, 5, 1);
+  }
+  g.fillStyle = 'rgba(0,0,0,.35)'; for (let x = 0; x < w; x += 12) g.fillRect(x, 0, 1.5, h);
+}, 8, 2);
+// 果物の売り場（パックや果物が区画ごとに並ぶ。1枚＝幅1.2m）
+const FRUIT = tex(512, 128, (g, w, h) => {
+  g.fillStyle = '#2a1e17'; g.fillRect(0, 0, w, h);
+  const cols = ['#f08a1c', '#e8c22a', '#d93a2a', '#9fc43a', '#e85b6a', '#f5d36b', '#c43b2e', '#7fae3a'];
+  const n = 4, cw = w / n;
+  for (let i = 0; i < n; i++) {
+    const col = cols[(Math.random() * cols.length) | 0];
+    for (let k = 0; k < 70; k++) {
+      g.fillStyle = col; g.globalAlpha = rnd(0.7, 1);
+      g.beginPath(); g.arc(i * cw + rnd(8, cw - 8), rnd(8, h - 8), rnd(7, 10), 0, 7); g.fill();
+      g.fillStyle = '#fff'; g.globalAlpha = 0.25; g.beginPath(); g.arc(i * cw + rnd(8, cw - 8), rnd(8, h - 8), 2, 0, 7); g.fill();
+    }
+    g.globalAlpha = 1; g.fillStyle = '#ffffff'; g.fillRect(i * cw + cw / 2 - 14, h - 14, 28, 10);   // 値札
+  }
+});
+const matDarkWood = M('#ffffff', { map: WOOD_DARK, roughness: 0.6 });
+const matLightWood = M('#ffffff', { map: WOOD_LIGHT, roughness: 0.55 });
+const matBlack = M('#1b1c1e', { roughness: 0.5, metalness: 0.2 });
+
+// 床
+{
+  TILE.repeat.set(60 / (TILE_PITCH * 4), 60 / (TILE_PITCH * 4));
+  const f = new THREE.Mesh(new THREE.PlaneGeometry(60, 60), M('#fff', { map: TILE, roughness: 0.42, metalness: 0.0 }));
+  f.rotation.x = -Math.PI / 2; f.receiveShadow = true; scene.add(f);
+}
+const ACRYL = M('#e6eef0', { transparent: true, opacity: 0.28, roughness: 0.05, metalness: 0.1, depthWrite: false });
+// 島（黒に近い濃い木目の平台。足元は黒い巾木）。イズミヤの什器は黒が基調
+const matIsland = M('#4a4542', { map: WOOD_DARK, roughness: 0.55 });
+const matShelf = M('#2a2b2d', { metalness: 0.45, roughness: 0.4 });
+const TABLE_H = 0.8;
+for (const [x0, y0, x1, y1] of ISLANDS) {
+  const [a, b] = W([x0, y0]), [c, d] = W([x1, y1]), cx = (a + c) / 2, cz = (b + d) / 2, w = c - a, dd = d - b;
+  box(w - 0.06, 0.1, dd - 0.06, matBlack, cx, 0.05, cz);
+  box(w - 0.02, TABLE_H - 0.14, dd - 0.02, matIsland, cx, 0.1 + (TABLE_H - 0.14) / 2, cz);
+  box(w + 0.04, 0.05, dd + 0.04, matBlack, cx, TABLE_H - 0.025, cz);          // 天板のふち
+  box(w - 0.1, 0.01, dd - 0.1, M('#1c1b1a', { roughness: 0.9 }), cx, TABLE_H + 0.002, cz);   // 天板（黒い敷物）
+  // 天板のふちの透明なアクリルの仕切り
+  for (const [gw, gd, gx, gz] of [[w, 0.01, cx, b], [w, 0.01, cx, d], [0.01, dd, a, cz], [0.01, dd, c, cz]]) {
+    const m = box(gw, 0.12, gd, ACRYL, gx, TABLE_H + 0.06, gz); m.castShadow = false;
+  }
+}
+// 島の背中合わせの仕切り＝上の段。写真の通り、島は「下の平台」と「仕切りの上の棚」の上下2段
+// 仕切りは黒い板、その両側に黒い棚板と銀の値札レール
+const UP_H = TABLE_H + 0.36, UP_D = 0.56;   // 上の段の高さと奥行き（下の平台の上へ大きく張り出し、手前の商品にも手が届く）
+const FRAME_SEGS = [];
+const ISLAND_W = ISLANDS.map(([x0, y0, x1, y1]) => { const [p, q] = W([x0, y0]), [r, t] = W([x1, y1]); return [p, q, r, t]; });   // 台（床の m）
+// 仕切り（上の段）は台の上だけにある。図の線が台の外へ出ている分は切り落とす（台の端から少し内側まで）
+function trimFrame([p, q]) {
+  const vert = Math.abs(q[0] - p[0]) < Math.abs(q[1] - p[1]), k = vert ? 1 : 0, o = 1 - k, c = p[o], IN = 4;
+  const s0 = Math.min(p[k], q[k]), s1 = Math.max(p[k], q[k]);
+  const rs = ISLANDS.filter(r => c >= r[o] - 12 && c <= r[o + 2] + 12 && r[k] <= s1 && r[k + 2] >= s0).map(r => [r[k], r[k + 2]]).sort((x, y) => x[0] - y[0]);
+  if (!rs.length) return [p, q];
+  let lo = rs[0][0], hi = rs[0][1];   // つながっている台をまとめた範囲
+  for (const [a, b] of rs.slice(1)) if (a <= hi + 2) hi = Math.max(hi, b);
+  const t0 = Math.max(Math.min(p[k], q[k]), lo + IN), t1 = Math.min(Math.max(p[k], q[k]), hi - IN), P = [...p], Q = [...q];
+  P[k] = t0; Q[k] = t1; P[o] = Q[o] = c; return [P, Q];
+}
+for (const [p, q] of FRAMES.map(trimFrame)) {
+  const [a, b] = W(p), [c, d] = W(q), len = Math.hypot(c - a, d - b), ry = -Math.atan2(d - b, c - a);
+  const mx = (a + c) / 2, mz = (b + d) / 2, nx = -(d - b) / len, nz = (c - a) / len;   // n＝仕切りに直角な向き
+  FRAME_SEGS.push({ a: [a, b], c: [c, d], len, n: [nx, nz] });
+  box(len, 0.66, 0.05, matBlack, mx, TABLE_H + 0.33, mz, ry);                 // 仕切りの板
+  box(len, 0.03, 0.12, matBlack, mx, TABLE_H + 0.67, mz, ry);                 // 仕切りの上のふち
+  const [ta, tb] = W([TOMATO_AREA[0], TOMATO_AREA[1]]), [tc, td] = W([TOMATO_AREA[2], TOMATO_AREA[3]]);
+  for (const sd of [-1, 1]) {
+    const o = sd * (0.025 + UP_D / 2), ox = mx + nx * o, oz = mz + nz * o;
+    if (ox > ta && ox < tc && oz > tb && oz < td) continue;   // トマトの台の側には出さない
+    // 棚板はその側の下に台がある所だけ（台より手前へ張り出さない）。棚板の真ん中の線で、台の上にある一番長い範囲を探す
+    const ux = (c - a) / len, uz = (d - b) / len, onTable = t => { const x = a + ux * t + nx * o, z = b + uz * t + nz * o; return ISLAND_W.some(r => x > r[0] - 0.03 && x < r[2] + 0.03 && z > r[1] - 0.03 && z < r[3] + 0.03); };
+    let s0 = null, best = [0, 0];
+    for (let t = 0; t <= len + 1e-6; t += 0.02) { if (onTable(t)) { s0 ??= t; if (t - s0 > best[1] - best[0]) best = [s0, t]; } else s0 = null; }
+    const L = best[1] - best[0]; if (L < 0.1) continue;
+    const cm = (best[0] + best[1]) / 2, cx = a + ux * cm, cz = b + uz * cm;
+    box(L, 0.025, UP_D, matShelf, cx + nx * o, UP_H - 0.0125, cz + nz * o, ry);                // 棚板
+    const r = sd * (0.03 + UP_D), rx = cx + nx * r, rz = cz + nz * r;
+    box(L, 0.05, 0.016, tagMat(L), rx, UP_H - 0.02, rz, ry);              // 値札レール
+    const lip = box(L, 0.06, 0.008, ACRYL, rx, UP_H + 0.03, rz, ry); lip.castShadow = false;   // 透明の落下止め
+  }
+}
+// 点から仕切りまでの距離と、どちら側か
+function nearFrame(x, z) {
+  let best = null;
+  for (const f of FRAME_SEGS) {
+    const ux = (f.c[0] - f.a[0]) / f.len, uz = (f.c[1] - f.a[1]) / f.len;
+    const t = Math.max(0, Math.min(f.len, (x - f.a[0]) * ux + (z - f.a[1]) * uz));
+    const px = f.a[0] + ux * t, pz = f.a[1] + uz * t, d = Math.hypot(x - px, z - pz);
+    if (!best || d < best.d) best = { d, px, pz, side: Math.sign((x - px) * f.n[0] + (z - pz) * f.n[1]) || 1, n: f.n };
+  }
+  return best;
+}
+// トマトのパック（白いトレーに赤いトマト。1枚＝0.5m に4パック）
+const TOMATO_PACKS = tex(256, 64, (g, w, h) => {
+  g.fillStyle = '#1c1b1a'; g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 4; i++) {
+    const x = i * 64 + 4; g.fillStyle = '#f4f2ee'; g.fillRect(x, 4, 56, h - 8);
+    for (let k = 0; k < 3; k++) { g.fillStyle = ['#d8352a', '#e2432f', '#c72c22'][k]; g.beginPath(); g.arc(x + 12 + k * 16, h / 2, 9, 0, 7); g.fill();
+      g.fillStyle = 'rgba(255,255,255,.4)'; g.beginPath(); g.arc(x + 9 + k * 16, h / 2 - 4, 2.5, 0, 7); g.fill(); }
+  }
+});
+// トマトの台：真ん中に大きな柱（木のヘリンボーン）。柱のまわりを4段のひな壇がぐるりと囲む
+// 一番下（外側）は台のふちまで、上の段ほど柱に寄る。段のふちは赤、トマトのパックはふちに沿って並ぶ（手に取れる手前側）
+const TB = (() => {
+  const [px0, pz0] = W([TOMATO_PILLAR[0], TOMATO_PILLAR[1]]), [px1, pz1] = W([TOMATO_PILLAR[2], TOMATO_PILLAR[3]]);
+  const [tx0, tz0] = W([TOMATO_AREA[0], TOMATO_AREA[1]]), [tx1, tz1] = W([TOMATO_AREA[2], TOMATO_AREA[3]]);
+  const ext = { w: px0 - tx0, e: tx1 - px1, n: pz0 - tz0, s: tz1 - pz1 };            // 柱から台のふちまで
+  const step = {}; for (const k in ext) step[k] = Math.min(ext[k], 0.76) / 4;         // 1段の奥行き（広い側は一番下の段が台のふちまで出る）
+  // 段 t（0＝一番下・外側 … 3＝一番上・柱のきわ）の、柱からの張り出し
+  const out = (k, t) => t === 0 ? ext[k] : (4 - t) * step[k];
+  return { px0, pz0, px1, pz1, tx0, tz0, tx1, tz1, ext, step, out, tiers: [0.45, 0.75, 1.05, 1.35] };
+})();
+const TOMATO_PACKS_V = tex(64, 256, (g, w, h) => {   // 縦向き（東西の面）用
+  g.fillStyle = '#1c1b1a'; g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 4; i++) {
+    const y = i * 64 + 4; g.fillStyle = '#f4f2ee'; g.fillRect(4, y, w - 8, 56);
+    for (let k = 0; k < 3; k++) { g.fillStyle = ['#d8352a', '#e2432f', '#c72c22'][k]; g.beginPath(); g.arc(w / 2, y + 12 + k * 16, 9, 0, 7); g.fill(); }
+  }
+});
+{
+  const { px0, pz0, px1, pz1, out, tiers, step } = TB, red = M('#d23a2a', { roughness: 0.45 }), mat = M('#1c1b1a', { roughness: 0.9 });
+  tiers.forEach((h, t) => {
+    const x0 = px0 - out('w', t), x1 = px1 + out('e', t), z0 = pz0 - out('n', t), z1 = pz1 + out('s', t), w = x1 - x0, d = z1 - z0;
+    box(w, h, d, t === 0 ? matIsland : matBlack, (x0 + x1) / 2, h / 2, (z0 + z1) / 2);
+    box(w, 0.012, d, mat, (x0 + x1) / 2, h + 0.006, (z0 + z1) / 2);
+    // 赤いふち（4辺）
+    box(w + 0.01, 0.07, 0.014, red, (x0 + x1) / 2, h - 0.02, z1 + 0.007);
+    box(w + 0.01, 0.07, 0.014, red, (x0 + x1) / 2, h - 0.02, z0 - 0.007);
+    box(0.014, 0.07, d + 0.01, red, x1 + 0.007, h - 0.02, (z0 + z1) / 2);
+    box(0.014, 0.07, d + 0.01, red, x0 - 0.007, h - 0.02, (z0 + z1) / 2);
+    // ふちに沿って並ぶトマトのパック（段の奥行きが狭い側は置かない）
+    const band = k => Math.min(0.2, (t === 3 ? out(k, 3) : out(k, t) - out(k, t + 1)) * 0.85);
+    const strip = (k, along) => {
+      const b = band(k); if (b < 0.1) return;
+      const tx = (along ? TOMATO_PACKS : TOMATO_PACKS_V).clone(); tx.needsUpdate = true;
+      if (along) { tx.repeat.set(w / 0.5, 1); box(w - 0.02, 0.06, b, M('#fff', { map: tx, roughness: 0.5 }), (x0 + x1) / 2, h + 0.04, k === 's' ? z1 - b / 2 - 0.01 : z0 + b / 2 + 0.01); }
+      else { tx.repeat.set(1, d / 0.5); box(b, 0.06, d - 0.02, M('#fff', { map: tx, roughness: 0.5 }), k === 'e' ? x1 - b / 2 - 0.01 : x0 + b / 2 + 0.01, h + 0.04, (z0 + z1) / 2); }
+    };
+    strip('s', true); strip('n', true); strip('e', false); strip('w', false);
+  });
+  const W0 = TB.px1 - TB.px0, D0 = TB.pz1 - TB.pz0;
+  const ht = HERRING.clone(); ht.needsUpdate = true; ht.repeat.set(Math.max(W0, D0) * 2.2, 3.2);
+  box(W0, 3.4, D0, M('#fff', { map: ht, roughness: 0.6 }), (TB.px0 + TB.px1) / 2, 1.7, (TB.pz0 + TB.pz1) / 2);   // 大きな柱
+  // 柱の看板（白地に赤）を手前と通路側に
+  const sgm = M('#fff', { roughness: 0.7, map: tex(256, 200, (g, w, h) => {
+    g.fillStyle = '#fff'; g.fillRect(0, 0, w, h); g.strokeStyle = '#d23a2a'; g.lineWidth = 10; g.strokeRect(5, 5, w - 10, h - 10);
+    g.fillStyle = '#d23a2a'; g.font = '700 34px "Hiragino Sans",sans-serif'; g.textAlign = 'center'; g.fillText('おいしい', w / 2, 80); g.fillText('トマト売場', w / 2, 125);
+  }) });
+  const s1 = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 0.62), sgm); s1.position.set((TB.px0 + TB.px1) / 2, 2.25, TB.pz1 + 0.01); scene.add(s1);
+  const s2 = s1.clone(); s2.rotation.y = Math.PI / 2; s2.position.set(TB.px1 + 0.01, 2.25, (TB.pz0 + TB.pz1) / 2); scene.add(s2);
+}
+// トマトの台の商品を、柱からの距離で段に振り分ける（外ほど下の段。段の前の端＝客の手が届く所に置く）
+function tomatoSpot(px, pz) {
+  const { px0, pz0, px1, pz1, out, tiers } = TB;
+  const ds = { w: px0 - px, e: px - px1, n: pz0 - pz, s: pz - pz1 };
+  const k = Object.keys(ds).reduce((a, b) => ds[a] >= ds[b] ? a : b), dist = Math.max(0, ds[k]);
+  let t = 3; while (t > 0 && dist > out(k, t)) t--;
+  const front = out(k, t) - 0.1;   // 段の前の端から 10cm 奥
+  const lim = (v, a, b) => Math.min(b - 0.1, Math.max(a + 0.1, v));
+  const x0 = px0 - out('w', t), x1 = px1 + out('e', t), z0 = pz0 - out('n', t), z1 = pz1 + out('s', t);
+  const pos = k === 's' ? [lim(px, x0, x1), pz1 + front] : k === 'n' ? [lim(px, x0, x1), pz0 - front]
+            : k === 'e' ? [px1 + front, lim(pz, z0, z1)] : [px0 - front, lim(pz, z0, z1)];
+  return { pos: new THREE.Vector3(pos[0], tiers[t] + 0.015, pos[1]), face: k, t };
+}
+// 果物コーナー（ひな壇の木の台に果物の山）
+{
+  const [a, b] = W([120, 1865]), [c, d] = W([1125, 2200]), cx = (a + c) / 2, w = c - a, dd = d - b;
+  box(w, 0.1, dd, matBlack, cx, 0.05, (b + d) / 2);
+  [0, 1, 2].forEach(i => {
+    const sd = dd / 3, z = b + sd * (i + 0.5), h = 0.72 + i * 0.12;
+    box(w, h - 0.1, sd, matIsland, cx, 0.1 + (h - 0.1) / 2, z);
+    const ft = FRUIT.clone(); ft.needsUpdate = true; ft.repeat.set(w / 1.2, 1); ft.offset.x = i * 0.37;
+    box(w - 0.06, 0.08, sd - 0.06, M('#fff', { map: ft, roughness: 0.6 }), cx, h + 0.04, z);
+  });
+}
+// 焼き芋機（黒い本体にガラス窓）
+{
+  const [x, z] = W(at('top', 1140, 260));
+  box(0.9, 0.6, 0.8, matBlack, x, TABLE_H + 0.3 - 0.2, z);
+  box(0.92, 0.04, 0.82, M('#8e9297', { metalness: 0.7, roughness: 0.3 }), x, TABLE_H + 0.42, z);
+  box(0.6, 0.3, 0.02, M('#ffb46b', { emissive: '#ff8a3a', emissiveIntensity: 0.5, roughness: 0.2 }), x, TABLE_H + 0.12, z + 0.41);
+}
+
+// 壁の多段ケース（右の壁。商品は左＝通路を向く）と、その後ろの店の壁
+// 写真の通り：黒いケースに銀の棚と黄色い値札、上は白い庇に黒い売場の札、その上に筆記体の文字が入った濃い帯と木の幕板
+const SHAKU = 0.303, WALL_X = W([1100, 0])[0] + 2.4, WALL_Z0 = W([0, 240])[1];
+// 写真の通り4段：上3段は浅い棚（上ほど奥）、一番下は手前に長く出た深い平台
+const TIER_H = [1.6, 1.25, 0.9, 0.52], TIER_FRONT = [0.44, 0.38, 0.32, 0.0];   // 高さ（m）と、棚の前の端（ケース前面から奥へ m）
+const FASCIA = [];   // ケースの上の幕板。店内マップではケースを隠すので天井といっしょに消す
+{
+  const total = WALL_STRIPS.reduce((s, w) => s + w.len, 0) * SHAKU, zc = WALL_Z0 + total / 2;
+  const z0 = W([0, 120])[1], z1 = Math.max(W([0, 2260])[1], WALL_Z0 + total + 1), wz = (z0 + z1) / 2, wl = z1 - z0;
+  const WH = 3.4, wx = WALL_X + 1.15;
+  box(0.2, WH, wl, M('#d6d2cb', { roughness: 0.9 }), wx + 0.1, WH / 2, wz);
+  // ケースの前の通路の木の床（幅 1.8m）
+  {
+    const fw = FLOOR_WOOD.clone(); fw.needsUpdate = true; fw.repeat.set(1.8 / 1.6, wl / 2.4);
+    const f = new THREE.Mesh(new THREE.PlaneGeometry(1.8, wl), M('#fff', { map: fw, roughness: 0.5 }));
+    f.rotation.x = -Math.PI / 2; f.position.set(WALL_X - 0.9, 0.003, wz); f.receiveShadow = true; scene.add(f);
+  }
+  // ケースの上の幕板：下＝濃い帯に白い筆記体の文字と線画、上＝明るい木
+  {
+    const band = tex(2048, 256, (g, w, h) => {
+      g.fillStyle = '#3b3936'; g.fillRect(0, 0, w, h);
+      g.fillStyle = 'rgba(255,255,255,.04)'; for (let i = 0; i < 400; i++) g.fillRect(rnd(0, w), rnd(0, h), rnd(2, 8), 1);
+      g.fillStyle = '#f6f3ec'; g.strokeStyle = '#f6f3ec'; g.textBaseline = 'middle';
+      const script = '"Snell Roundhand","Apple Chancery","Brush Script MT",cursive';
+      g.font = `italic 130px ${script}`; g.fillText('Produce', 80, 130);
+      g.font = `italic 64px ${script}`; g.fillText('Always Fresh', 1180, 100);
+      g.font = '22px "Futura","Avenir",sans-serif'; g.fillText('I feel heart in this flavor', 1200, 160);
+      g.font = `italic 64px ${script}`; g.fillText('Best Quality', 1650, 110);
+      // 野菜の線画（かぶ・にんじん・葉）
+      g.lineWidth = 4; g.globalAlpha = 0.85;
+      const veg = (x, y) => {
+        g.beginPath(); g.arc(x, y, 34, 0.2, Math.PI * 2 - 0.2); g.stroke();
+        g.beginPath(); g.moveTo(x, y - 34); g.quadraticCurveTo(x - 30, y - 90, x - 40, y - 70); g.moveTo(x, y - 34); g.quadraticCurveTo(x + 20, y - 95, x + 36, y - 80); g.stroke();
+        g.beginPath(); g.moveTo(x + 90, y - 40); g.lineTo(x + 150, y + 50); g.lineTo(x + 120, y - 50); g.closePath(); g.stroke();
+      };
+      veg(700, 150); veg(1000, 150); g.globalAlpha = 1;
+    });
+    band.repeat.set(wl / 8, 1);
+    const fb = M('#fff', { map: band, roughness: 0.7 });
+    const m1 = new THREE.Mesh(new THREE.PlaneGeometry(wl, 0.55), fb); m1.rotation.y = -Math.PI / 2; m1.position.set(WALL_X - 0.09, 2.75, wz); scene.add(m1); FASCIA.push(m1);
+    const lw = WOOD_LIGHT.clone(); lw.needsUpdate = true; lw.repeat.set(wl / 1.2, 0.6);
+    const m2 = box(0.5, 0.42, wl, M('#fff', { map: lw, roughness: 0.55 }), WALL_X + 0.17, WH - 0.21, wz); m2.castShadow = false; FASCIA.push(m2);
+    FASCIA.push(box(0.04, 0.03, wl, M('#d9d6cf', { emissive: '#fff4dc', emissiveIntensity: 0.6 }), WALL_X - 0.1, 2.47, wz));   // 帯の下の間接照明
+    const m3 = box(1.25, 0.55, wl, M('#2f2d2b', { roughness: 0.8 }), WALL_X + 0.55, 2.75, wz); m3.castShadow = false; FASCIA.push(m3);   // 帯の奥（箱）
+  }
+  // 天井から下がるスポットライトのレール
+  box(0.05, 0.04, wl, matBlack, WALL_X - 1.2, WH - 0.02, wz);
+  for (let z = z0 + 0.8; z < z1; z += 1.2) {
+    const s = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.055, 0.17, 12), matBlack);
+    s.position.set(WALL_X - 1.2, WH - 0.14, z); s.rotation.z = -0.55; scene.add(s);
+  }
+  // ケース本体：黒い外装と内側、白い庇、照明
+  box(0.95, TIER_H[3] - 0.03, total, matBlack, WALL_X + 0.47, (TIER_H[3] - 0.03) / 2, zc);       // 一番下の深い平台の箱
+  box(0.92, 0.025, total, M('#2a2c2f', { metalness: 0.5, roughness: 0.4 }), WALL_X + 0.47, TIER_H[3] - 0.02, zc);  // 平台の床（網）
+  box(0.03, 0.06, total, M('#b9bdc0', { metalness: 0.7, roughness: 0.3 }), WALL_X + 0.0, 0.3, zc);   // 足元の銀のバンパー
+  box(0.018, 0.07, total, tagMat(total), WALL_X - 0.005, TIER_H[3] - 0.01, zc);                     // 平台の値札レール
+  { const g = box(0.01, 0.14, total, ACRYL, WALL_X - 0.005, TIER_H[3] + 0.08, zc); g.castShadow = false; }   // 平台の透明な落下止め
+  box(0.08, 1.7, total, M('#1f2022', { roughness: 0.6 }), WALL_X + 0.92, TIER_H[3] + 0.85, zc);  // 内側の背板（黒）
+  box(1.0, 0.24, total, M('#ecebe7', { roughness: 0.5 }), WALL_X + 0.45, 2.3, zc);             // 上の白い庇
+  box(0.6, 0.02, total, M('#fffbe6', { emissive: '#fff6dc', emissiveIntensity: 1.4 }), WALL_X + 0.4, 2.17, zc);   // 庇の下の照明
+  TIER_H.slice(0, 3).forEach((h, i) => {   // 上の3段（銀の棚板・値札レール・棚の下の照明）
+    const f = TIER_FRONT[i], dpt = 0.9 - f, x = WALL_X + f + dpt / 2;
+    box(dpt, 0.025, total, M('#c6cace', { metalness: 0.6, roughness: 0.35 }), x, h - 0.02, zc);
+    box(0.018, 0.05, total, tagMat(total), WALL_X + f - 0.005, h - 0.005, zc);
+    box(dpt * 0.6, 0.008, total, M('#fffbe6', { emissive: '#fff6dc', emissiveIntensity: 0.9 }), x, h - 0.04, zc);
+  });
+  let z = WALL_Z0;
+  // 棚割りごとの仕切り（中は細い黒、両端はガラス）と、庇に下がる黒い売場の札
+  const glass = M('#dfe9ec', { transparent: true, opacity: 0.22, roughness: 0.05, metalness: 0.1, depthWrite: false });
+  const signs = [];
+  box(0.95, 2.2, 0.03, glass, WALL_X + 0.5, 1.3, z).castShadow = false;
+  WALL_STRIPS.forEach((s, i) => {
+    s.z0 = z; z += s.len * SHAKU;
+    if (i < WALL_STRIPS.length - 1) box(0.9, 1.75, 0.02, matBlack, WALL_X + 0.5, 1.3, z);
+    else box(0.95, 2.2, 0.03, glass, WALL_X + 0.5, 1.3, z).castShadow = false;
+    signs.push([s.name, s.z0 + s.len * SHAKU / 2]);
+  });
+  for (const [name, sz] of signs) {
+    const t = tex(512, 128, (g, w, h) => {
+      g.fillStyle = '#151515'; g.fillRect(0, 0, w, h); g.strokeStyle = '#e8e2d6'; g.lineWidth = 3; g.strokeRect(8, 8, w - 16, h - 16);
+      g.fillStyle = '#ffffff'; g.font = '800 62px "Hiragino Sans","Hiragino Kaku Gothic ProN",sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(name, w / 2, h / 2 + 2, w - 50);
+    });
+    t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.225), M('#fff', { map: t, roughness: 0.6 }));
+    m.position.set(WALL_X - 0.06, 2.26, sz); m.rotation.y = -Math.PI / 2; scene.add(m);
+  }
+}
+
+// ================= 店のほかの売り場（灰色の背景） =================
+// 野菜コーナーが店の一角に見えるように、まわりの棚・壁・柱・天井を灰色の単純な形で置く（位置は大まかな想定）
+const STORE = { x0: -28, x1: WALL_X + 1.35, z0: -24, z1: 22, h: 3.4 };
+const bgGroup = new THREE.Group(); scene.add(bgGroup);
+const gray = c => M(c, { roughness: 0.9 });
+const G1 = gray('#c9c7c2'), G2 = gray('#b8b6b0'), G3 = gray('#d8d6d1'), GT = gray('#a4a29c');   // GT＝棚の天面（マップで見えるように濃く）
+const SHELF = tex(256, 256, (g, w, h) => {      // 棚の正面：段の線だけ
+  g.fillStyle = '#c4c2bc'; g.fillRect(0, 0, w, h);
+  for (let i = 1; i < 6; i++) { g.fillStyle = '#a9a7a1'; g.fillRect(0, i * h / 6 - 3, w, 6); }
+  g.fillStyle = '#9d9b95'; g.fillRect(0, h - 26, w, 26);
+  g.fillStyle = '#b3b1ab'; g.fillRect(w - 3, 0, 3, h);
+});
+function bg(w, h, d, mat, x, y, z) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+  m.position.set(x, y, z); m.receiveShadow = true; bgGroup.add(m); return m;
+}
+// 棚（ゴンドラ）。alongX＝x の向きに長い。正面だけ段の線を出す
+function gondola(x, z, len, alongX, h = 1.8, d = 1.1) {
+  const t = SHELF.clone(); t.needsUpdate = true; t.repeat.set(len / 0.9, 1);
+  const face = gray('#ffffff'); face.map = t;
+  const mats = alongX ? [G2, G2, GT, G1, face, face] : [face, face, GT, G1, G2, G2];
+  const m = new THREE.Mesh(new THREE.BoxGeometry(alongX ? len : d, h, alongX ? d : len), mats);
+  m.position.set(x, h / 2, z); m.receiveShadow = true; bgGroup.add(m);
+  bg(alongX ? len : 0.12, 0.35, alongX ? 0.12 : len, G3, x, h + 0.75, z);   // 棚の上の売場の札
+}
+// 外の壁
+{
+  const { x0, x1, z0, z1, h } = STORE, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
+  bg(x1 - x0, h, 0.2, G3, cx, h / 2, z0);                           // 奥の壁
+  bg(0.2, h, z1 - z0, G3, x0, h / 2, cz);                           // 左の壁
+  bg((x1 - x0) / 2 - 3, h, 0.2, G3, x0 + ((x1 - x0) / 2 - 3) / 2, h / 2, z1);   // 手前の壁（真ん中が入口）
+  bg((x1 - x0) / 2 - 3, h, 0.2, G3, x1 - ((x1 - x0) / 2 - 3) / 2, h / 2, z1);
+  // 右の壁のうち、野菜のケースより奥と手前
+  const wx = WALL_X + 1.25, a = W([0, 120])[1], b = Math.max(W([0, 2260])[1], WALL_Z0 + WALL_STRIPS.reduce((s, w) => s + w.len, 0) * SHAKU + 1);
+  bg(0.2, h, a - z0, G3, wx, h / 2, (z0 + a) / 2);
+  bg(0.2, h, z1 - b, G3, wx, h / 2, (b + z1) / 2);
+  // 壁ぎわの冷蔵ケース（奥・左・右の手前と奥）
+  for (let x = x0 + 1.5; x < x1 - 2; x += 3.7) gondola(x + 1.8, z0 + 0.6, 3.6, true, 2.1, 1.0);
+  for (let z = z0 + 2; z < z1 - 2; z += 3.7) gondola(x0 + 0.6, z + 1.8, 3.6, false, 2.1, 1.0);
+  for (let z = z0 + 2; z < a - 1.5; z += 3.7) gondola(wx - 0.6, z + 1.8, 3.6, false, 2.1, 1.0);
+}
+// 野菜コーナーの左：奥へ続く棚の列（真ん中に横の通路）
+for (let x = -8; x > STORE.x0 + 3; x -= 2.7) { gondola(x, -12.5, 17, false); gondola(x, 9.5, 15, false); }
+// 野菜コーナーの奥：横向きの棚の列（壁ぎわは通路を空ける）
+for (let z = -10; z > STORE.z0 + 3; z -= 2.8) gondola(-0.4, z, 9.5, true);
+// 入口側：平台
+for (const [x, z] of [[-3, 16], [0.5, 16], [-3, 19], [0.5, 19]]) bg(2.4, 0.8, 1.4, G1, x, 0.4, z);
+// 柱
+const PILLAR = (() => { const t = HERRING.clone(); t.needsUpdate = true; t.repeat.set(1.5, 3.2); return M('#fff', { map: t, roughness: 0.6 }); })();
+const PRODUCE_SIGN = M('#fff', { roughness: 0.8, map: tex(256, 256, (g, w, h) => {
+  g.fillStyle = '#1e1f1d'; g.fillRect(0, 0, w, h); g.strokeStyle = '#d8d4cb'; g.lineWidth = 4; g.strokeRect(14, 14, w - 28, h - 28);
+  g.fillStyle = '#ecebe6'; g.strokeStyle = '#ecebe6'; g.textAlign = 'center';
+  g.lineWidth = 3; g.beginPath(); g.moveTo(80, 120); g.lineTo(176, 120); g.lineTo(166, 165); g.lineTo(90, 165); g.closePath(); g.stroke();   // かごの線画
+  g.beginPath(); g.arc(110, 108, 14, 0, 7); g.arc(146, 104, 16, 0, 7); g.stroke();
+  g.font = '600 30px "Futura","Avenir",sans-serif'; g.fillText('PRODUCE', 128, 210);
+}) });
+for (const x of [-24, -16, -8, 0]) for (const z of [-20, -12, -4, 4, 12, 20]) {
+  if (x > -6 && z > -8 && z < 14) continue;     // 野菜コーナーの中は空ける
+  // 野菜コーナーに近い柱は写真の通り明るい木のヘリンボーンに黒板の札。遠い柱は灰色の背景のまま
+  if (x >= -8) {
+    const m = bg(0.7, STORE.h, 0.7, PILLAR, x, STORE.h / 2, z);
+    const sg = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.5), PRODUCE_SIGN); sg.position.set(x, 2.3, z + 0.36); bgGroup.add(sg);
+    const sg2 = sg.clone(); sg2.rotation.y = Math.PI / 2; sg2.position.set(x + 0.36, 2.3, z); bgGroup.add(sg2);
+  } else bg(0.7, STORE.h, 0.7, G3, x, STORE.h / 2, z);
+}
+// 天井と照明（客視点のときだけ見せる）
+const ceiling = new THREE.Group(); scene.add(ceiling); ceiling.add(...FASCIA);
+{
+  const { x0, x1, z0, z1, h } = STORE;
+  const c = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0, z1 - z0), M('#ebe9e5', { roughness: 0.95, emissive: '#e4e1db', emissiveIntensity: 0.55 }));
+  c.rotation.x = Math.PI / 2; c.position.set((x0 + x1) / 2, h, (z0 + z1) / 2); ceiling.add(c);
+  const lm = M('#fffdf6', { emissive: '#fffaf0', emissiveIntensity: 1.0 });
+  // 野菜コーナーの範囲（ここだけ写真の天井：木の帯・黒いスポットライトのレール・ダウンライト）
+  const cx0 = W([100, 0])[0] - 1, cx1 = WALL_X - 1.4, cz0 = W([0, 120])[1], cz1 = W([0, 2260])[1];
+  for (let x = x0 + 2; x < x1 - 1; x += 2.6) {     // ほかの売り場は細長い照明
+    if (x > cx0 - 0.5 && x < cx1 + 1.6) continue;
+    const m = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.03, z1 - z0 - 3), lm);
+    m.position.set(x, h - 0.02, (z0 + z1) / 2); ceiling.add(m);
+  }
+  const bw = WOOD_LIGHT.clone(); bw.needsUpdate = true; bw.repeat.set(0.5, (cz1 - cz0) / 1.2);
+  const soffit = M('#fff', { map: bw, roughness: 0.6 });
+  const spot = new THREE.CylinderGeometry(0.04, 0.05, 0.15, 12), spotFace = new THREE.CircleGeometry(0.038, 12);
+  const glowM = M('#fffaf0', { emissive: '#fff4dc', emissiveIntensity: 2 });
+  const dl = new THREE.CircleGeometry(0.07, 16).rotateX(Math.PI / 2);
+  const nB = Math.max(2, Math.round((cx1 - cx0) / 2.6));
+  for (let i = 0; i <= nB; i++) {
+    const x = cx0 + (cx1 - cx0) * i / nB;
+    // 木の帯（通路に沿って奥へ）
+    const m = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.14, cz1 - cz0), soffit); m.position.set(x, h - 0.07, (cz0 + cz1) / 2); ceiling.add(m);
+    // 黒いレールとスポットライト（帯の横、売り場を照らす向き）
+    const r = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.03, cz1 - cz0), matBlack); r.position.set(x + 0.55, h - 0.015, (cz0 + cz1) / 2); ceiling.add(r);
+    for (let z = cz0 + 0.6; z < cz1; z += 1.5) {
+      const sp = new THREE.Mesh(spot, matBlack); sp.position.set(x + 0.55, h - 0.12, z); sp.rotation.set(0.35 * (i % 2 ? 1 : -1), 0, 0.25); ceiling.add(sp);
+      const sf = new THREE.Mesh(spotFace, glowM); sf.position.set(0, -0.076, 0); sf.rotation.x = Math.PI / 2; sp.add(sf);
+    }
+    // ダウンライト（天井に埋めた丸い照明）
+    if (i < nB) for (let z = cz0 + 1.2; z < cz1; z += 2.4) { const d = new THREE.Mesh(dl, glowM); d.position.set(x + 1.3, h - 0.005, z); ceiling.add(d); }
+  }
+}
+
+// ================= キャラクターと写真 =================
+// キャラクターが載っているパッケージ（以前の写真で確認できたもの。増えたらここに足す）
+const CHARA = ['かいわれ', 'さくらかいわれ', 'マルチビタミンかいわれ', 'ブロッコリースプラウト', 'ブロッコリースーパースプラウト', 'パセリ',
+  // 2026-12-08 写真の仕分けで見つけたもの（写真の名前 → 売り場図の名前）
+  'チンゲン菜', 'モロヘイヤ', 'カットエリンギ', 'エリンギ 徳用',
+  'ピーマン',       // 宮崎県産ピーマンの袋（キャラ付き。「ピーマン 大袋」と写真が逆だったので直した）
+  'カラーピーマン', // JAみやざき カラーピーマン：レインボーザウルス
+  'ぶなしめじ',     // HOKTO カットぶなしめじ・ブナシメジ
+  '大豆もやし',     // まめとん 大豆もやし
+  // ↓ 売り場図に同じ野菜が何種類かあり、どれか確定できていないもの（違ったら直す）
+  'まいたけ',       // マイタケ ホクト（「まいたけ HP」の方かも）
+  'なめこ',         // 万能なめこ・信州なめこ（「大粒なめこ」の方かも）
+  '生姜',           // 高知しょうが 袋（「生姜 少量」「特別栽培生姜」の方かも）
+  '大葉 10枚',      // とよかわ大葉（「大葉 5枚」の方かも）
+  // 2026-12-08 追加で撮った4商品（写真の名前 → 売り場図の名前）
+  'みょうが',       // 華みょうが（JA高知県あき）
+  'ほうれん草',     // ちぢみほうれん草（群馬県産）
+  'なす 3本',       // 高知なす（3本入りの袋）
+  '春菊',           // 春菊 わかやま（JAわかやま 紀州てまり野菜）
+];
+// キャラクターシグナルが届く距離（m）。実測したらここに書く：{ '商品名': 2.3 }。書いていないキャラ付き商品は仮の値
+// キャラクターの名前（分かったものだけ）。商品を選ぶと出る
+const CHARA_NAME = { 'カラーピーマン': 'レインボーザウルス', 'ピーマン': 'グリーンザウルス' };
+const MEASURED = {};
+// 写真から割り出したキャラクターの値（2026-12-08）。box＝キャラクターを囲んだ四角、pkg＝パッケージの範囲（写真の幅・高さを10としたとき）
+// ratio＝パッケージの面積に対するキャラクターの面積、sizeCm＝キャラクターの大きさ（パッケージの長い辺 pkgCm から換算した推定）
+// contrast＝まわりとの明るさの差、colorful＝色の鮮やかさ、reach＝視認領域（m）＝大きさ × 57.3（形が分かる見かけの大きさ1°）× 明るさの補正 fc × 色の補正 fcol
+const CHAR_DATA = {"かいわれ": {"photo": "p083", "pkg": [3.9, 1.7, 7.7, 7.25], "box": [6.25, 4.4, 7.4, 5.95], "pkgCm": 10, "ratio": 0.083, "sizeCm": 2.8, "wCm": 2.8, "hCm": 2.7, "contrast": 0.2, "colorful": 52.4, "fc": 0.72, "fcol": 1.05, "reach": 1.21}, "さくらかいわれ": {"photo": "p084", "pkg": [2.1, 1.9, 6.95, 6.95], "box": [5.2, 3.9, 6.4, 5.7], "pkgCm": 10, "ratio": 0.0888, "sizeCm": 2.8, "wCm": 2.5, "hCm": 3.1, "contrast": 0.3, "colorful": 26.6, "fc": 0.78, "fcol": 0.95, "reach": 1.19}, "マルチビタミンかいわれ": {"photo": "p087", "pkg": [0.6, 0.9, 9.6, 9.6], "box": [4.4, 4.6, 6.6, 7.5], "pkgCm": 12, "ratio": 0.0825, "sizeCm": 3.3, "wCm": 2.9, "hCm": 3.7, "contrast": 0.61, "colorful": 45.1, "fc": 0.96, "fcol": 1.02, "reach": 1.85}, "ブロッコリースプラウト": {"photo": "p085", "pkg": [0.8, 2.6, 9.6, 10], "box": [5.85, 3.3, 6.85, 4.15], "pkgCm": 12, "ratio": 0.0144, "sizeCm": 1.4, "wCm": 1.4, "hCm": 1.4, "contrast": 0.3, "colorful": 27.6, "fc": 0.78, "fcol": 0.95, "reach": 0.59}, "ブロッコリースーパースプラウト": {"photo": "p086", "pkg": [1.6, 4.1, 9.0, 6.9], "box": [4.7, 5.0, 5.3, 5.85], "pkgCm": 15, "ratio": 0.0243, "sizeCm": 1.7, "wCm": 1.2, "hCm": 2.4, "contrast": 0.31, "colorful": 21.9, "fc": 0.79, "fcol": 0.93, "reach": 0.72}, "パセリ": {"photo": "p096", "pkg": [0.9, 0.3, 9.6, 9.9], "box": [3.1, 4.7, 4.4, 6.5], "pkgCm": 25, "ratio": 0.0339, "sizeCm": 3.3, "wCm": 2.3, "hCm": 4.7, "contrast": 0.59, "colorful": 11.7, "fc": 0.95, "fcol": 0.89, "reach": 1.6}, "チンゲン菜": {"photo": "p065", "pkg": [0.8, 0.4, 9.6, 9.8], "box": [4.5, 5.1, 6.9, 7.0], "pkgCm": 30, "ratio": 0.0621, "sizeCm": 5.9, "wCm": 5.7, "hCm": 6.1, "contrast": 0.52, "colorful": 42.3, "fc": 0.91, "fcol": 1.01, "reach": 3.11}, "モロヘイヤ": {"photo": "p070", "pkg": [0.4, 0.4, 9.6, 9.6], "box": [2.9, 4.9, 5.4, 7.9], "pkgCm": 30, "ratio": 0.0904, "sizeCm": 7.7, "wCm": 6.0, "hCm": 9.8, "contrast": 0.68, "colorful": 44.4, "fc": 1.01, "fcol": 1.02, "reach": 4.55}, "カットエリンギ": {"photo": "p015", "pkg": [0.3, 0.4, 9.6, 9.6], "box": [4.4, 5.3, 8.0, 8.0], "pkgCm": 20, "ratio": 0.122, "sizeCm": 6.6, "wCm": 7.4, "hCm": 5.9, "contrast": 0.42, "colorful": 48.0, "fc": 0.85, "fcol": 1.03, "reach": 3.31}, "エリンギ 徳用": {"photo": "p014", "pkg": [0.9, 0.3, 9.9, 9.6], "box": [1.1, 2.2, 3.1, 8.0], "pkgCm": 25, "ratio": 0.2089, "sizeCm": 8.8, "wCm": 5.0, "hCm": 15.6, "contrast": 0.71, "colorful": 12.3, "fc": 1.02, "fcol": 0.9, "reach": 4.63}, "ピーマン": {"photo": "p053", "pkg": [0.4, 0.5, 9.6, 9.7], "box": [2.9, 6.0, 6.6, 9.3], "pkgCm": 22, "ratio": 0.1574, "sizeCm": 7.6, "wCm": 7.3, "hCm": 7.9, "contrast": 0.39, "colorful": 14.8, "fc": 0.83, "fcol": 0.91, "reach": 3.29}, "カラーピーマン": {"photo": "p051", "pkg": [0.3, 0.4, 10, 10], "box": [6.75, 7.7, 7.5, 9.15], "pkgCm": 25, "ratio": 0.0143, "sizeCm": 2.5, "wCm": 1.6, "hCm": 3.8, "contrast": 0.67, "colorful": 64.6, "fc": 1.0, "fcol": 1.09, "reach": 1.56}, "ぶなしめじ": {"photo": "p004", "pkg": [0.4, 0.3, 9.9, 9.6], "box": [5.3, 7.7, 7.0, 8.9], "pkgCm": 18, "ratio": 0.0269, "sizeCm": 2.6, "wCm": 2.9, "hCm": 2.3, "contrast": 0.56, "colorful": 29.6, "fc": 0.93, "fcol": 0.96, "reach": 1.33}, "大豆もやし": {"photo": "p093", "pkg": [0.2, 0.2, 9.9, 9.9], "box": [6.9, 3.6, 8.2, 4.6], "pkgCm": 22, "ratio": 0.0158, "sizeCm": 2.2, "wCm": 2.2, "hCm": 2.3, "contrast": 0.52, "colorful": 62.0, "fc": 0.91, "fcol": 1.08, "reach": 1.24}, "まいたけ": {"photo": "p011", "pkg": [0.4, 0.6, 9.8, 9.7], "box": [8.2, 4.3, 9.0, 5.4], "pkgCm": 20, "ratio": 0.0116, "sizeCm": 1.8, "wCm": 1.7, "hCm": 1.9, "contrast": 0.45, "colorful": 10.4, "fc": 0.87, "fcol": 0.89, "reach": 0.8}, "なめこ": {"photo": "p009", "pkg": [0.5, 0.4, 9.8, 9.6], "box": [0.85, 6.5, 4.1, 9.1], "pkgCm": 18, "ratio": 0.1071, "sizeCm": 5.4, "wCm": 5.8, "hCm": 5.0, "contrast": 0.9, "colorful": 33.2, "fc": 1.14, "fcol": 0.97, "reach": 3.42}, "生姜": {"photo": "p027", "pkg": [0.2, 0.3, 9.9, 9.7], "box": [5.4, 5.2, 7.9, 8.6], "pkgCm": 20, "ratio": 0.1168, "sizeCm": 6.0, "wCm": 5.2, "hCm": 6.9, "contrast": 0.64, "colorful": 55.0, "fc": 0.98, "fcol": 1.06, "reach": 3.57}, "大葉 10枚": {"photo": "p099", "pkg": [0.2, 0.3, 9.6, 9.6], "box": [4.7, 5.2, 9.2, 7.6], "pkgCm": 13, "ratio": 0.134, "sizeCm": 4.3, "wCm": 5.5, "hCm": 3.4, "contrast": 0.54, "colorful": 42.7, "fc": 0.93, "fcol": 1.01, "reach": 2.31}, "みょうが": {"photo": "p092", "pkg": [0.6, 0.3, 9.4, 9.6], "box": [3.85, 5.55, 4.7, 6.2], "pkgCm": 17, "ratio": 0.0071, "sizeCm": 1.1, "wCm": 0.9, "hCm": 1.2, "contrast": 0.4, "colorful": 52.0, "fc": 0.84, "fcol": 1.04, "reach": 0.55}, "ほうれん草": {"photo": "p057", "pkg": [0.2, 0.6, 9.9, 9.4], "box": [7.4, 4.0, 8.8, 6.0], "pkgCm": 30, "ratio": 0.0355, "sizeCm": 4.9, "wCm": 4.3, "hCm": 5.5, "contrast": 0.5, "colorful": 19.4, "fc": 0.9, "fcol": 0.92, "reach": 2.32}, "なす 3本": {"photo": "p044", "pkg": [0.3, 0.3, 9.9, 9.9], "box": [1.4, 6.6, 2.3, 8.5], "pkgCm": 25, "ratio": 0.0213, "sizeCm": 3.2, "wCm": 2.1, "hCm": 5.0, "contrast": 0.51, "colorful": 7.9, "fc": 0.91, "fcol": 0.88, "reach": 1.47}, "春菊": {"photo": "p074", "pkg": [2.0, 3.2, 8.0, 7.7], "box": [3.7, 3.6, 4.7, 4.8], "pkgCm": 28, "ratio": 0.0444, "sizeCm": 5.0, "wCm": 4.7, "hCm": 5.4, "contrast": 0.91, "colorful": 15.2, "fc": 1.15, "fcol": 0.91, "reach": 3.0}};
+// 1個だけのときと、たくさん積んだときの違い（写真から測った）
+// same ＝キャラクターの色が、パッケージのほかの所（文字・野菜・地の色）とどれだけ同じか（0〜1）
+// camo ＝積んだときにキャラクターが埋もれる強さ。同じ色のパッケージが隣り合うと、キャラクターの輪郭が隣の文字や絵とつながって「模様」になり、キャラクターとして見分けられなくなる
+// gain ＝積んだときに強まる分。まわりと違う色のキャラクターは、同じ顔が並ぶことで1つの大きなかたまりとして目に入る
+const STACK = {"かいわれ":{"sim":0.766,"dE":10.1,"same":0.54,"camo":0.6,"gain":0.08},"さくらかいわれ":{"sim":0.919,"dE":6.2,"same":0.76,"camo":0.83,"gain":0.06},"マルチビタミンかいわれ":{"sim":0.762,"dE":21.9,"same":0.29,"camo":0.31,"gain":0.36},"ブロッコリースプラウト":{"sim":0.75,"dE":7.6,"same":0.59,"camo":0.65,"gain":0.1},"ブロッコリースーパースプラウト":{"sim":0.615,"dE":8.0,"same":0.47,"camo":0.52,"gain":0.14},"パセリ":{"sim":0.7,"dE":16.9,"same":0.36,"camo":0.4,"gain":0.31},"チンゲン菜":{"sim":0.813,"dE":15.2,"same":0.46,"camo":0.51,"gain":0.23},"モロヘイヤ":{"sim":0.338,"dE":28.0,"same":0.07,"camo":0.07,"gain":0.47},"カットエリンギ":{"sim":0.775,"dE":5.0,"same":0.66,"camo":0.73,"gain":0.12},"エリンギ 徳用":{"sim":0.859,"dE":18.8,"same":0.4,"camo":0.44,"gain":0.3},"ピーマン":{"sim":0.895,"dE":5.1,"same":0.76,"camo":0.84,"gain":0.08},"カラーピーマン":{"sim":0.555,"dE":7.1,"same":0.44,"camo":0.49,"gain":0.28},"ぶなしめじ":{"sim":0.645,"dE":11.8,"same":0.43,"camo":0.47,"gain":0.27},"大豆もやし":{"sim":0.394,"dE":22.4,"same":0.14,"camo":0.16,"gain":0.37},"まいたけ":{"sim":0.8,"dE":7.9,"same":0.62,"camo":0.68,"gain":0.14},"なめこ":{"sim":0.732,"dE":22.2,"same":0.27,"camo":0.29,"gain":0.37},"生姜":{"sim":0.718,"dE":25.7,"same":0.19,"camo":0.21,"gain":0.4},"大葉 10枚":{"sim":0.745,"dE":18.7,"same":0.35,"camo":0.38,"gain":0.29},"みょうが":{"sim":0.313,"dE":32.0,"same":0.03,"camo":0.03,"gain":0.32},"ほうれん草":{"sim":0.719,"dE":7.6,"same":0.56,"camo":0.62,"gain":0.18},"なす 3本":{"sim":0.898,"dE":14.3,"same":0.53,"camo":0.58,"gain":0.2},"春菊":{"sim":0.843,"dE":15.7,"same":0.46,"camo":0.51,"gain":0.27}};
+const stackOf = name => STACK[name] ?? { same: null, camo: 0.4, gain: 0.2 };
+// n 個並んだときの視認領域（m）。並ぶ効果は数が増えるほど頭打ちになる（1 − 1/√n）
+const reachAt = (it, n) => { const k = stackOf(it.name), rep = 1 - 1 / Math.sqrt(Math.max(1, n)); return it.r0 * (1 + k.gain * rep) * (1 - k.camo * rep); };
+let stackT = 1;   // 0＝1個だけ置いたとき、1＝売り場どおりに積んだとき
+const nNow = it => 1 + (it.count - 1) * stackT;
+const GUESS = 1.4;
+// 商品の写真（表・裏）。Vegitable の写真から商品だけを切り抜いた PNG（白いふち付き）。[表, 裏, 横÷縦]
+// 写真のない商品は名前の札のまま。対応表は corner/photos/対応表.csv
+const PHOTOS = {
+  'えのき': ['photos/p000-f.webp', 'photos/p000-b.webp', 1.328],   // きのこ/えのき/えのき パック
+  'えのき 少量': ['photos/p001-f.webp', 'photos/p001-b.webp', 0.841],   // きのこ/えのき/えのき 少量
+  'カットぶな': ['photos/p003-f.webp', 'photos/p003-b.webp', 1.082],   // きのこ/しめじ/カットぶなしめじ 緑
+  'カットブナ 大': ['photos/p002-f.webp', 'photos/p002-b.webp', 0.929],   // きのこ/しめじ/カットぶなしめじ ピンク
+  'ぶなしめじ': ['photos/p004-f.webp', 'photos/p004-b.webp', 0.884],   // きのこ/しめじ/ブナシメジ
+  'ブラウンマッシュルーム': ['photos/p005-f.webp', 'photos/p005-b.webp', 0.961],   // きのこ/その他/ブラウンマッシュルーム
+  'マッシュルーム 少量': ['photos/p006-f.webp', 'photos/p006-b.webp', 1.375],   // きのこ/その他/マッシュルーム パック
+  'きくらげ': ['photos/p007-f.webp', 'photos/p007-b.webp', 1.41],   // きのこ/その他/有機きくらげ
+  '霜降りひらたけ': ['photos/p008-f.webp', 'photos/p008-b.webp', 0.934],   // きのこ/その他/霜降りひらたけ
+  'なめこ': ['photos/p009-f.webp', 'photos/p009-b.webp', 0.918],   // きのこ/なめこ/万能なめこ
+  '大粒なめこ': ['photos/p010-f.webp', 'photos/p010-b.webp', 0.843],   // きのこ/なめこ/大ちゃんなめこ
+  'まいたけ': ['photos/p011-f.webp', 'photos/p011-b.webp', 1.215],   // きのこ/まいたけ/マイタケ ホクト
+  'まいたけ HP': ['photos/p012-f.webp', 'photos/p012-b.webp', 1.298],   // きのこ/まいたけ/雪国まいたけ 極
+  'エリンギ': ['photos/p013-f.webp', 'photos/p013-b.webp', 1.468],   // きのこ/エリンギ/エリンギ トレー
+  'エリンギ 徳用': ['photos/p014-f.webp', 'photos/p014-b.webp', 0.933],   // きのこ/エリンギ/エリンギ 徳用
+  'カットエリンギ': ['photos/p015-f.webp', 'photos/p015-b.webp', 0.943],   // きのこ/エリンギ/カットエリンギ
+  '椎茸 少量': ['photos/p016-f.webp', 'photos/p016-b.webp', 0.681],   // きのこ/椎茸/しいたけ 少量
+  'どんこ生椎茸': ['photos/p017-f.webp', 'photos/p017-b.webp', 1.316],   // きのこ/椎茸/どんこ生椎茸
+  '生椎茸 p': ['photos/p018-f.webp', 'photos/p018-b.webp', 1.462],   // きのこ/椎茸/生椎茸 トレー
+  '肉厚生椎茸': ['photos/p019-f.webp', 'photos/p019-b.webp', 0.676],   // きのこ/椎茸/肉厚生椎茸
+  '洗いごぼう': ['photos/p020-f.webp', 'photos/p020-b.webp', 0.757],   // 土物/ごぼう/洗いごぼう
+  '三浦さんの人参': ['photos/p021-f.webp', 'photos/p021-b.webp', 0.669],   // 土物/にんじん/三浦さんのこだわり人参
+  '人参3本袋': ['photos/p022-f.webp', 'photos/p022-b.webp', 0.713],   // 土物/にんじん/西洋人参 3本
+  'ラディッシュ': ['photos/p023-f.webp', 'photos/p023-b.webp', 1.419],   // 土物/大根/ラディッシュ
+  '淡路島玉ねぎ 3p': ['photos/p024-f.webp', 'photos/p024-b.webp', 0.918],   // 土物/玉ねぎ/淡路島たまねぎ
+  '特別栽培生姜': ['photos/p026-f.webp', 'photos/p026-b.webp', 1.134],   // 土物/生姜/特別栽培生姜
+  '生姜': ['photos/p027-f.webp', 'photos/p027-b.webp', 1.016],   // 土物/生姜/高知しょうが 袋
+  '生姜 少量': ['photos/p025-f.webp', null, 1.084],   // 土物/生姜/しょうが 高知
+  '越前さといも': ['photos/p035-f.webp', 'photos/p035-b.webp', 1.522],   // 土物/芋/越前さといも
+  '里芋': ['photos/p036-f.webp', 'photos/p036-b.webp', 0.907],   // 土物/芋/里芋
+  'ネバリスター 大和芋': ['photos/p028-f.webp', 'photos/p028-b.webp', 1.823],   // 土物/芋/やまといも
+  'キタアカリ': ['photos/p029-f.webp', 'photos/p029-b.webp', 0.907],   // 土物/芋/キタアカリ
+  'シルクスイート 袋': ['photos/p030-f.webp', 'photos/p030-b.webp', 0.756],   // 土物/芋/シルクスイート
+  'メークイン': ['photos/p031-f.webp', 'photos/p031-b.webp', 0.822],   // 土物/芋/メークイン
+  '北海こがね 袋': ['photos/p032-f.webp', 'photos/p032-b.webp', 0.876],   // 土物/芋/北海こがね
+  '男爵': ['photos/p033-f.webp', 'photos/p033-b.webp', 0.839],   // 土物/芋/男爵
+  '紅優甘': ['photos/p034-f.webp', 'photos/p034-b.webp', 0.712],   // 土物/芋/紅優甘
+  '長芋': ['photos/p037-f.webp', 'photos/p037-b.webp', 1.214],   // 土物/芋/長芋
+  'いんげん': ['photos/p038-f.webp', 'photos/p038-b.webp', 1.438],   // 果菜/いんげん・豆/いんげん 袋
+  'スナップえんどう': ['photos/p039-f.webp', 'photos/p039-b.webp', 1.13],   // 果菜/いんげん・豆/スナップえんどう
+  'ジャンボいんげん': ['photos/p040-f.webp', 'photos/p040-b.webp', 0.542],   // 果菜/いんげん・豆/モロッコいんげん
+  'なす 3本': ['photos/p044-f.webp', 'photos/p044-b.webp', 0.897],   // 果菜/なす/高知なす
+  'なす 5本': ['photos/p041-f.webp', 'photos/p041-b.webp', 0.972],   // 果菜/なす/なす 袋
+  '小なす': ['photos/p042-f.webp', 'photos/p042-b.webp', 0.644],   // 果菜/なす/小なす
+  '長なす': ['photos/p043-f.webp', 'photos/p043-b.webp', 0.745],   // 果菜/なす/長なす
+  'アボカド': ['photos/p045-f.webp', 'photos/p045-b.webp', 0.998],   // 果菜/アボカド
+  'アンジェレ': ['photos/p046-f.webp', 'photos/p046-b.webp', 1.122],   // 果菜/トマト/アンジェレ
+  'カラフルミニトマト': ['photos/p048-f.webp', 'photos/p048-b.webp', 0.743],   // 果菜/トマト/カラフルミニトマト
+  'ミニトマト': ['photos/p049-f.webp', 'photos/p049-b.webp', 0.87],   // 果菜/トマト/ミニトマト アイコ
+  'ミニトマト イエロー・オレンジ・グリーン': ['photos/p047-f.webp', 'photos/p047-b.webp', 0.924],   // 果菜/トマト/オレンジミニトマト
+  'ししとう': ['photos/p050-f.webp', 'photos/p050-b.webp', 0.8],   // 果菜/ピーマン・パプリカ/ししとう
+  'カラーピーマン': ['photos/p051-f.webp', 'photos/p051-b.webp', 0.824],   // 果菜/ピーマン・パプリカ/カラーピーマン
+  'パプリカ 赤': ['photos/p052-f.webp', 'photos/p052-b.webp', 0.903],   // 果菜/ピーマン・パプリカ/パプリカ 赤
+  'ピーマン': ['photos/p053-f.webp', 'photos/p053-b.webp', 0.823],   // 果菜/ピーマン・パプリカ/ピーマン
+  'ピーマン 大袋': ['photos/p054-f.webp', 'photos/p054-b.webp', 1.221],   // 果菜/ピーマン・パプリカ/ピーマン 大袋
+  '赤ピーマン': ['photos/p055-f.webp', 'photos/p055-b.webp', 0.65],   // 果菜/ピーマン・パプリカ/赤ピーマン
+  'せり': ['photos/p056-f.webp', 'photos/p056-b.webp', 0.391],   // 葉物/せり
+  'ほうれん草': ['photos/p057-f.webp', 'photos/p057-b.webp', 1.123],   // 葉物/ちぢみほうれん草
+  'にら': ['photos/p058-f.webp', 'photos/p058-b.webp', 0.217],   // 葉物/にら
+  'きざみねぎ': ['photos/p059-f.webp', 'photos/p059-b.webp', 1.013],   // 葉物/ねぎ/きざみねぎ
+  '白ねぎ 束': ['photos/p061-f.webp', null, 0.187],   // 葉物/ねぎ/白ねぎ 束
+  '葱王': ['photos/p062-f.webp', 'photos/p062-b.webp', 0.285],   // 葉物/ねぎ/葱王
+  '青ねぎ': ['photos/p060-f.webp', 'photos/p060-b.webp', 0.203],   // 葉物/ねぎ/小ねぎ
+  '水菜': ['photos/p063-f.webp', 'photos/p063-b.webp', 0.665],   // 葉物/みず菜
+  'サラダセロリー': ['photos/p064-f.webp', 'photos/p064-b.webp', 1.509],   // 葉物/サラダセロリー
+  'チンゲン菜': ['photos/p065-f.webp', 'photos/p065-b.webp', 0.74],   // 葉物/チンゲンサイ
+  'ベビーリーフ': ['photos/p066-f.webp', 'photos/p066-b.webp', 0.802],   // 葉物/ベビーリーフ
+  'ファミリーベビーミックス': ['photos/p067-f.webp', 'photos/p067-b.webp', 0.853],   // 葉物/ベビーリーフミックス
+  'ルッコラ': ['photos/p068-f.webp', 'photos/p068-b.webp', 0.847],   // 葉物/ベビールッコラ
+  'ベビー水菜': ['photos/p069-f.webp', 'photos/p069-b.webp', 0.846],   // 葉物/ベビー水菜
+  'モロヘイヤ': ['photos/p070-f.webp', 'photos/p070-b.webp', 0.74],   // 葉物/モロヘイヤ
+  'しろな': ['photos/p071-f.webp', 'photos/p071-b.webp', 0.56],   // 葉物/京しろ菜
+  'みぶな': ['photos/p072-f.webp', 'photos/p072-b.webp', 0.702],   // 葉物/京壬生菜
+  '小松菜': ['photos/p073-f.webp', 'photos/p073-b.webp', 0.706],   // 葉物/小松菜
+  '春菊': ['photos/p074-f.webp', 'photos/p074-b.webp', 1.044],   // 葉物/春菊 わかやま
+  'みつば': ['photos/p075-f.webp', 'photos/p075-b.webp', 0.296],   // 葉物/水耕みつば
+  '3種のリーフレタス': ['photos/p076-f.webp', 'photos/p076-b.webp', 0.688],   // 葉物/結球野菜/3種のリーフレタス
+  'サニーレタス 1玉': ['photos/p078-f.webp', 'photos/p078-b.webp', 1.51],   // 葉物/結球野菜/サニーレタス
+  'サンチュ': ['photos/p079-f.webp', 'photos/p079-b.webp', 0.7],   // 葉物/結球野菜/サンチュ
+  'シャキシャキレタス': ['photos/p080-f.webp', 'photos/p080-b.webp', 0.895],   // 葉物/結球野菜/シャキシャキレタス
+  'フリルレタス': ['photos/p081-f.webp', 'photos/p081-b.webp', 0.781],   // 葉物/結球野菜/フリルレタス
+  'プリーツレタス': ['photos/p082-f.webp', 'photos/p082-b.webp', 0.811],   // 葉物/結球野菜/プリーツレタス
+  'レタス': ['photos/p077-f.webp', 'photos/p077-b.webp', 1.116],   // 葉物/結球野菜/あわじ島レタス
+  'かいわれ': ['photos/p083-f.webp', 'photos/p083-b.webp', 1.361],   // 葉物/豆苗・スプラウト/かいわれ
+  'さくらかいわれ': ['photos/p084-f.webp', 'photos/p084-b.webp', 1.193],   // 葉物/豆苗・スプラウト/さくらかいわれ
+  'ブロッコリースプラウト': ['photos/p085-f.webp', 'photos/p085-b.webp', 0.849],   // 葉物/豆苗・スプラウト/ブロッコリースプラウト
+  'ブロッコリースーパースプラウト': ['photos/p086-f.webp', 'photos/p086-b.webp', 0.716],   // 葉物/豆苗・スプラウト/ブロッコリースーパースプラウト
+  'マルチビタミンかいわれ': ['photos/p087-f.webp', 'photos/p087-b.webp', 1.044],   // 葉物/豆苗・スプラウト/マルチビタミンかいわれ
+  'レッドキャベツの芽': ['photos/p088-f.webp', 'photos/p088-b.webp', 0.998],   // 葉物/豆苗・スプラウト/レッドキャベツの芽
+  '豆苗': ['photos/p089-f.webp', 'photos/p089-b.webp', 0.798],   // 葉物/豆苗・スプラウト/豆苗
+  'プレミアムにんにく': ['photos/p091-f.webp', 'photos/p091-b.webp', 0.512],   // 香味・その他/にんにく/プレミアムにんにく
+  'にんにく M1P': ['photos/p090-f.webp', 'photos/p090-b.webp', 0.523],   // 香味・その他/にんにく/にんにく 2玉
+  'みょうが': ['photos/p092-f.webp', 'photos/p092-b.webp', 0.591],   // 香味・その他/みょうが/華みょうが
+  '大豆もやし': ['photos/p093-f.webp', 'photos/p093-b.webp', 0.745],   // 香味・その他/もやし/まめとん 大豆もやし
+  '緑豆もやし': ['photos/p094-f.webp', 'photos/p094-b.webp', 0.736],   // 香味・その他/もやし/成田もやし
+  'アスパラ': ['photos/p095-f.webp', null, 0.293],   // 香味・その他/アスパラ
+  'パセリ': ['photos/p096-f.webp', 'photos/p096-b.webp', 0.672],   // 香味・その他/ハーブ/パセリ
+  'えごま': ['photos/p097-f.webp', 'photos/p097-b.webp', 0.727],   // 香味・その他/大葉/えごまの葉
+  '大葉 10枚': ['photos/p099-f.webp', 'photos/p099-b.webp', 0.866],   // 香味・その他/大葉/とよかわ大葉
+  '大葉 20P': ['photos/p100-f.webp', 'photos/p100-b.webp', 0.687],   // 香味・その他/大葉/大葉 20枚
+  '大葉 5枚': ['photos/p098-f.webp', 'photos/p098-b.webp', 0.866],   // 香味・その他/大葉/おいちの大葉
+  '不揃い大葉 袋': ['photos/p101-f.webp', 'photos/p101-b.webp', 0.719],   // 香味・その他/大葉/大葉 袋
+};
+
+// ================= 商品（表と裏に写真を貼った板） =================
+function label(name, back) {
+  const c = document.createElement('canvas'); c.width = 192; c.height = 240; const g = c.getContext('2d');
+  g.fillStyle = back ? '#efece4' : '#fbfaf6'; g.fillRect(0, 0, 192, 240);
+  g.fillStyle = back ? '#b9b2a3' : '#7aa35a'; g.fillRect(0, 0, 192, 40);
+  g.fillStyle = back ? '#6b6457' : '#1d2329'; g.font = '600 26px "Hiragino Sans",sans-serif'; g.textAlign = 'center';
+  const n = name.length, per = Math.ceil(n / Math.ceil(n / 7)), lines = [];
+  for (let i = 0; i < n; i += per) lines.push(name.slice(i, i + per));
+  lines.forEach((l, i) => g.fillText(l, 96, 140 + i * 32 - (lines.length - 1) * 16, 180));
+  if (back) { g.font = '20px "Hiragino Sans",sans-serif'; g.fillText('裏', 96, 225); }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+const loader = new THREE.TextureLoader();
+// ===== 写真から作る立体 =====
+// 切り抜いた輪郭（0〜1）に厚みを付けて、角を丸めた立体にする。表の面に表の写真、裏の面に裏の写真、側面はふちの色
+const OUTLINE = {"p000":{"o":[[0.0,0.9702],[0.0,0.0364],[0.3725,0.0464],[0.43,0.0331],[0.4975,0.0464],[0.945,0.0497],[0.975,0.5894],[0.935,0.6556],[0.9175,0.7185],[0.8475,0.7748],[0.845,0.8874],[0.8325,0.9238],[0.6325,0.9305],[0.6275,0.9106],[0.6125,0.904],[0.59,0.9305],[0.5525,0.9437]],"c":"#bcbbb8"},"p001":{"o":[[0.7232,0.9625],[0.6637,0.9575],[0.5685,0.975],[0.5208,0.945],[0.4524,0.9325],[0.4643,0.78],[0.4405,0.7325],[0.3661,0.755],[0.3571,0.84],[0.3333,0.8425],[0.2887,0.815],[0.2768,0.7925],[0.2798,0.7425],[0.1935,0.6575],[0.1429,0.655],[0.1161,0.685],[0.1101,0.7275],[0.0744,0.735],[0.0565,0.7025],[0.0327,0.6925],[0.0327,0.5325],[0.0774,0.03],[0.3571,0.04],[0.9673,0.09],[0.9256,0.6475],[0.9107,0.685],[0.8571,0.705],[0.8363,0.76],[0.8125,0.78],[0.8214,0.815],[0.8036,0.8375],[0.8214,0.8425],[0.8214,0.8625],[0.7738,0.8725]],"c":"#cdcdcc"},"p002":{"o":[[0.078,0.98],[0.0511,0.935],[0.0349,0.8275],[0.0457,0.5],[0.0215,0.2875],[0.0296,0.03],[0.0457,0.025],[0.0699,0.04],[0.1909,0.055],[0.2419,0.0725],[0.4301,0.0575],[0.5941,0.0225],[0.7151,0.04],[0.914,0.0225],[0.957,0.03],[0.9704,0.055],[0.9758,0.3325],[0.9624,0.795],[0.914,0.8975],[0.8683,0.9275],[0.4839,0.9525],[0.4409,0.93],[0.4328,0.8875],[0.3952,0.91],[0.3656,0.91],[0.336,0.8825],[0.1586,0.9025],[0.1048,0.9725]],"c":"#c9c8c8"},"p003":{"o":[[0.0925,0.9703],[0.08,0.927],[0.0925,0.5838],[0.0725,0.4919],[0.06,0.2919],[0.03,0.1486],[0.025,0.0676],[0.0925,0.0486],[0.325,0.0946],[0.4475,0.0946],[0.575,0.027],[0.9025,0.0351],[0.92,0.0595],[0.935,0.2054],[0.9475,0.5676],[0.975,0.8784],[0.97,0.9432],[0.93,0.9595],[0.335,0.9027],[0.17,0.973]],"c":"#cdcdcc"},"p004":{"o":[[0.9576,0.97],[0.6977,0.9625],[0.6158,0.935],[0.4209,0.955],[0.178,0.955],[0.1215,0.9375],[0.0734,0.9075],[0.0791,0.85],[0.065,0.8375],[0.065,0.81],[0.1102,0.7775],[0.1243,0.66],[0.0904,0.44],[0.0565,0.3575],[0.0311,0.1925],[0.0565,0.1425],[0.0424,0.07],[0.0508,0.0375],[0.1469,0.0325],[0.4576,0.105],[0.6949,0.1275],[0.7938,0.125],[0.9266,0.155],[0.9435,0.1825],[0.9407,0.2175],[0.9633,0.3175],[0.952,0.4525],[0.9661,0.72]],"c":"#d5d5d4"},"p005":{"o":[[0.1224,0.9225],[0.0677,0.8625],[0.0417,0.775],[0.0495,0.2225],[0.0599,0.18],[0.1016,0.115],[0.1849,0.06],[0.2708,0.0475],[0.7318,0.0475],[0.8307,0.0675],[0.9193,0.1725],[0.9453,0.225],[0.9583,0.77],[0.9167,0.8675],[0.862,0.91],[0.7917,0.9375],[0.224,0.96],[0.1693,0.9475]],"c":"#d6d6d5"},"p006":{"o":[[0.0675,0.8522],[0.0375,0.7285],[0.03,0.2543],[0.0475,0.1684],[0.1,0.0859],[0.1375,0.0584],[0.2,0.0447],[0.43,0.0481],[0.46,0.0584],[0.815,0.0447],[0.88,0.0687],[0.9275,0.1203],[0.9625,0.2784],[0.9675,0.7216],[0.9375,0.8454],[0.8825,0.9072],[0.8175,0.9278],[0.6875,0.9278],[0.625,0.9485],[0.2125,0.9588],[0.1275,0.9278]],"c":"#d3d2d1"},"p007":{"o":[[0.045,0.8979],[0.0325,0.7923],[0.0275,0.1655],[0.0425,0.1056],[0.0625,0.0739],[0.0925,0.0563],[0.2275,0.0528],[0.26,0.0387],[0.34,0.0493],[0.3675,0.0669],[0.5025,0.0528],[0.89,0.0493],[0.92,0.0634],[0.9575,0.1127],[0.97,0.169],[0.9675,0.831],[0.9525,0.8979],[0.9275,0.9366],[0.89,0.9577],[0.34,0.9472],[0.1625,0.9613],[0.085,0.9437]],"c":"#cfcfcd"},"p008":{"o":[[0.1471,0.9525],[0.1203,0.9175],[0.0695,0.8025],[0.0401,0.6875],[0.0214,0.2875],[0.0481,0.23],[0.0642,0.1175],[0.1043,0.09],[0.1898,0.07],[0.262,0.065],[0.4305,0.0775],[0.639,0.0375],[0.8021,0.025],[0.9225,0.1375],[0.9759,0.2775],[0.9519,0.67],[0.9118,0.815],[0.8957,0.945],[0.8396,0.965],[0.4626,0.9675],[0.3663,0.98],[0.2112,0.9775]],"c":"#cdcdcc"},"p009":{"o":[[0.0518,0.9725],[0.0381,0.9],[0.0518,0.84],[0.0599,0.605],[0.0327,0.0375],[0.0681,0.03],[0.0817,0.0825],[0.1417,0.0925],[0.5695,0.0325],[0.9128,0.04],[0.921,0.0525],[0.9128,0.205],[0.9428,0.4675],[0.9346,0.7475],[0.9646,0.925],[0.8856,0.95],[0.6431,0.9225],[0.1962,0.9275],[0.1335,0.9425],[0.0845,0.9725]],"c":"#d1d0cf"},"p010":{"o":[[0.8754,0.9775],[0.822,0.9775],[0.7448,0.95],[0.4273,0.94],[0.3591,0.9225],[0.1365,0.9325],[0.0712,0.92],[0.0297,0.7325],[0.0326,0.5725],[0.0504,0.495],[0.0475,0.3525],[0.0237,0.255],[0.0504,0.215],[0.1335,0.18],[0.1424,0.1325],[0.1691,0.105],[0.2166,0.0975],[0.3175,0.18],[0.5668,0.1875],[0.7418,0.1],[0.8279,0.0275],[0.8665,0.0275],[0.8813,0.06],[0.8754,0.1075],[0.8902,0.1425],[0.8872,0.175],[0.9703,0.2625],[0.9674,0.51],[0.9436,0.7325],[0.905,0.87],[0.908,0.91],[0.8813,0.9375]],"c":"#c9c8c6"},"p011":{"o":[[0.865,0.8541],[0.7875,0.9301],[0.7275,0.9635],[0.2325,0.9149],[0.065,0.8693],[0.05,0.845],[0.035,0.7629],[0.03,0.6201],[0.045,0.3191],[0.0725,0.079],[0.1225,0.0729],[0.1625,0.0821],[0.1775,0.0547],[0.2225,0.0547],[0.3025,0.0821],[0.48,0.0395],[0.605,0.0395],[0.8725,0.0578],[0.96,0.1155],[0.9675,0.1611],[0.955,0.2766],[0.9075,0.5441],[0.9125,0.693]],"c":"#d5d5d4"},"p012":{"o":[[0.0525,0.9708],[0.0175,0.1201],[0.3725,0.0909],[0.8875,0.026],[0.92,0.0357],[0.985,0.7175],[0.9975,0.7565],[0.9975,0.8831],[0.2275,0.9545],[0.1375,0.974]],"c":"#c3c2c1"},"p013":{"o":[[0.0425,0.8608],[0.0225,0.7619],[0.03,0.2344],[0.055,0.1392],[0.11,0.0659],[0.155,0.044],[0.535,0.0549],[0.835,0.0366],[0.9,0.0696],[0.95,0.1502],[0.965,0.2088],[0.9725,0.304],[0.9725,0.7839],[0.9525,0.8608],[0.91,0.9267],[0.8325,0.967],[0.6475,0.956],[0.1625,0.967],[0.09,0.9341]],"c":"#c2c3c3"},"p014":{"o":[[0.1099,0.975],[0.1046,0.745],[0.0804,0.5975],[0.1206,0.4725],[0.0777,0.3675],[0.067,0.24],[0.0268,0.175],[0.0214,0.0575],[0.0322,0.0425],[0.0643,0.025],[0.1046,0.025],[0.3029,0.0625],[0.4826,0.145],[0.6515,0.18],[0.7024,0.2075],[0.7373,0.2075],[0.7614,0.31],[0.7855,0.355],[0.8579,0.3025],[0.8928,0.205],[0.941,0.205],[0.9759,0.2325],[0.9839,0.285],[0.9973,0.2875],[0.9973,0.41],[0.9464,0.4975],[0.8901,0.5375],[0.8713,0.5375],[0.8177,0.495],[0.8043,0.4975],[0.7587,0.65],[0.7024,0.7375],[0.63,0.785],[0.4075,0.8775],[0.2654,0.9225],[0.1475,0.9775]],"c":"#cbcbca"},"p015":{"o":[[0.9443,0.96],[0.8992,0.9775],[0.8488,0.965],[0.5968,0.9725],[0.5146,0.93],[0.1273,0.9325],[0.0796,0.895],[0.0424,0.8175],[0.0637,0.6775],[0.0239,0.2175],[0.0292,0.07],[0.0504,0.0675],[0.1114,0.11],[0.1459,0.115],[0.4695,0.075],[0.6525,0.0375],[0.817,0.0425],[0.9231,0.025],[0.9682,0.0425],[0.9682,0.39],[0.9523,0.6125],[0.9708,0.68],[0.9708,0.875]],"c":"#c9c8c7"},"p016":{"o":[[0.1507,0.95],[0.0809,0.91],[0.0478,0.8575],[0.0404,0.175],[0.0699,0.105],[0.1287,0.055],[0.2132,0.0325],[0.6875,0.0275],[0.7904,0.0325],[0.8493,0.045],[0.9118,0.085],[0.9375,0.1425],[0.9301,0.3825],[0.9449,0.4775],[0.9412,0.6525],[0.9559,0.815],[0.9449,0.87],[0.9154,0.9125],[0.8897,0.93],[0.8346,0.945],[0.6691,0.96],[0.2316,0.9725]],"c":"#cdcdcc"},"p017":{"o":[[0.2325,0.9605],[0.175,0.8355],[0.18,0.5559],[0.1475,0.5296],[0.0425,0.4967],[0.025,0.0625],[0.835,0.0362],[0.9725,0.0428],[0.975,0.0757],[0.955,0.0855],[0.9575,0.1316],[0.925,0.2138],[0.9325,0.2533],[0.925,0.8388],[0.905,0.8783],[0.8475,0.9046],[0.7575,0.9013],[0.7225,0.9342],[0.32,0.9671]],"c":"#c9c9c7"},"p018":{"o":[[0.055,0.9011],[0.04,0.8462],[0.025,0.696],[0.025,0.6154],[0.0525,0.5275],[0.055,0.4359],[0.0425,0.4249],[0.0325,0.1648],[0.055,0.1062],[0.08,0.0733],[0.1275,0.0513],[0.34,0.0549],[0.405,0.0696],[0.465,0.1062],[0.5475,0.0659],[0.885,0.0403],[0.9375,0.0916],[0.95,0.1392],[0.96,0.2967],[0.9725,0.8242],[0.955,0.8791],[0.93,0.9121],[0.895,0.9304],[0.1375,0.9634],[0.085,0.9414]],"c":"#cfcfcf"},"p019":{"o":[[0.1074,0.965],[0.0519,0.925],[0.0259,0.8625],[0.0407,0.69],[0.1222,0.645],[0.0556,0.555],[0.0407,0.5],[0.037,0.155],[0.0593,0.115],[0.0889,0.0875],[0.1556,0.065],[0.1926,0.0375],[0.2519,0.0225],[0.3667,0.03],[0.5296,0.0625],[0.8,0.0675],[0.863,0.0775],[0.9185,0.1075],[0.9519,0.17],[0.9407,0.3775],[0.9667,0.8775],[0.9481,0.915],[0.8963,0.9575],[0.8074,0.98],[0.4889,0.9725],[0.2111,0.9825]],"c":"#c6c6c4"},"p020":{"o":[[0.9073,0.9775],[0.4669,0.9625],[0.0331,0.9675],[0.0596,0.03],[0.1093,0.0225],[0.3675,0.0375],[0.9371,0.045],[0.9636,0.0525],[0.9702,0.09]],"c":"#bfbfbe"},"p021":{"o":[[0.9401,0.98],[0.8127,0.98],[0.5206,0.9575],[0.382,0.9625],[0.2809,0.945],[0.03,0.9325],[0.0449,0.655],[0.03,0.395],[0.0524,0.1175],[0.0749,0.0925],[0.0749,0.0325],[0.2097,0.0275],[0.2397,0.0025],[0.2996,0.0025],[0.3596,0.0275],[0.427,0.035],[0.4906,0.0325],[0.5019,0.02],[0.5393,0.015],[0.5431,0.0025],[0.5693,0.0125],[0.6142,0.0025],[0.6292,0.0175],[0.7116,0.03],[0.7678,0.01],[0.8464,0.0025],[0.8989,0.02],[0.9476,0.02],[0.9963,0.0425],[0.9963,0.4125],[0.985,0.415]],"c":"#bebdbb"},"p022":{"o":[[0.1228,0.9725],[0.0596,0.905],[0.0596,0.8875],[0.1088,0.86],[0.1088,0.7925],[0.0491,0.725],[0.0316,0.6725],[0.0561,0.13],[0.0281,0.0275],[0.1579,0.03],[0.2421,0.0525],[0.6877,0.0575],[0.7544,0.07],[0.9614,0.045],[0.9649,0.07],[0.9439,0.105],[0.8737,0.17],[0.8702,0.405],[0.786,0.5125],[0.7018,0.7825],[0.5158,0.9],[0.414,0.9125],[0.2807,0.9],[0.2281,0.9625],[0.1719,0.98]],"c":"#c8c7c5"},"p023":{"o":[[0.9975,0.9681],[0.8725,0.9504],[0.4775,0.8121],[0.2,0.7411],[0.1,0.7021],[0.0325,0.6312],[0.02,0.6028],[0.035,0.4397],[0.0425,0.0993],[0.085,0.0638],[0.1725,0.0496],[0.305,0.0496],[0.4675,0.0993],[0.525,0.0993],[0.85,0.039],[0.9975,0.039]],"c":"#c3c3c2"},"p024":{"o":[[0.2943,0.895],[0.2534,0.8625],[0.1989,0.7625],[0.1826,0.7025],[0.0954,0.53],[0.0,0.295],[0.0,0.25],[0.0163,0.2375],[0.0327,0.1875],[0.049,0.1875],[0.0681,0.2125],[0.1008,0.215],[0.1635,0.19],[0.2425,0.1875],[0.2643,0.1525],[0.2807,0.1575],[0.2943,0.185],[0.346,0.185],[0.3488,0.0575],[0.4278,0.0425],[0.6349,0.04],[0.6458,0.0525],[0.6376,0.155],[0.6512,0.1875],[0.6921,0.185],[0.703,0.1725],[0.7275,0.1875],[0.7602,0.1775],[0.8229,0.185],[0.8719,0.1425],[0.8719,0.115],[0.8501,0.1125],[0.8229,0.08],[0.8174,0.03],[0.9755,0.0225],[0.9973,0.0325],[0.9973,0.39],[0.97,0.425],[0.9646,0.4775],[0.9346,0.5425],[0.8283,0.6725],[0.7275,0.8425],[0.6049,0.9625],[0.5204,0.98],[0.4823,0.98]],"c":"#c6c5c3"},"p025":{"o":[[0.075,0.9756],[0.06,0.6721],[0.0375,0.5854],[0.0225,0.2818],[0.0275,0.1355],[0.08,0.122],[0.37,0.1382],[0.64,0.1165],[0.8575,0.0298],[0.9175,0.0298],[0.93,0.0569],[0.9625,0.4499],[0.975,0.8482],[0.9675,0.9322],[0.925,0.9377],[0.825,0.9133],[0.7275,0.9051],[0.6675,0.8808],[0.5475,0.8808],[0.48,0.8482],[0.45,0.8482],[0.3425,0.8889],[0.2275,0.897],[0.115,0.9729]],"c":"#c9c9c8"},"p026":{"o":[[0.9875,0.9688],[0.9,0.9745],[0.5675,0.8952],[0.0,0.9008],[0.0,0.4391],[0.0125,0.4306],[0.0,0.3881],[0.0,0.3229],[0.02,0.2861],[0.025,0.0482],[0.08,0.0255],[0.155,0.0425],[0.43,0.0538],[0.4925,0.068],[0.55,0.1048],[0.6525,0.0822],[0.705,0.0822],[0.75,0.0992],[0.835,0.0623],[0.945,0.0652],[0.9575,0.0963],[0.9475,0.2521],[0.965,0.8017]],"c":"#c3c3c1"},"p027":{"o":[[0.9675,0.9746],[0.57,0.9492],[0.1875,0.9442],[0.06,0.9239],[0.0125,0.901],[0.02,0.8503],[0.17,0.5305],[0.1875,0.3807],[0.175,0.1878],[0.1875,0.0584],[0.2,0.0279],[0.25,0.0305],[0.375,0.0838],[0.42,0.0685],[0.8075,0.0685],[0.8725,0.0508],[0.9075,0.0558],[0.9475,0.2183],[0.9425,0.3503],[0.9625,0.5279],[0.945,0.6751],[0.945,0.8173],[0.9725,0.9365]],"c":"#cdcdcc"},"p028":{"o":[[0.9975,0.9636],[0.9575,0.95],[0.9225,0.9091],[0.8625,0.9273],[0.6075,0.9045],[0.39,0.9227],[0.2925,0.9],[0.0,0.8909],[0.0,0.5545],[0.0575,0.3955],[0.0625,0.0455],[0.3925,0.0682],[0.9975,0.0773]],"c":"#b6b6b3"},"p029":{"o":[[0.9669,0.9725],[0.558,0.97],[0.5166,0.9425],[0.5083,0.91],[0.4669,0.905],[0.4254,0.8275],[0.3343,0.7725],[0.2735,0.785],[0.2652,0.75],[0.2293,0.74],[0.1547,0.6725],[0.0967,0.5475],[0.105,0.4525],[0.0221,0.1725],[0.0249,0.1475],[0.0663,0.0925],[0.0773,0.0325],[0.2431,0.025],[0.3978,0.05],[0.442,0.0675],[0.5249,0.0725],[0.7735,0.055],[0.8149,0.08],[0.8177,0.1375],[0.7845,0.2325],[0.7873,0.5325],[0.7459,0.6775],[0.7486,0.7175],[0.7044,0.7975],[0.7099,0.81],[0.7348,0.8125],[0.7541,0.85],[0.8066,0.825],[0.8149,0.78],[0.8481,0.795],[0.8591,0.82],[0.9006,0.8175],[0.9475,0.8325],[0.9475,0.8675],[0.9751,0.9175]],"c":"#cdcdcc"},"p030":{"o":[[0.9073,0.98],[0.0298,0.965],[0.0894,0.0275],[0.1358,0.0225],[0.9702,0.0775],[0.9238,0.595],[0.9172,0.965]],"c":"#bbbbb9"},"p031":{"o":[[0.2432,0.9575],[0.234,0.9],[0.2614,0.8675],[0.1368,0.805],[0.1033,0.775],[0.0638,0.6875],[0.0365,0.6675],[0.0,0.6625],[0.0122,0.63],[0.0486,0.615],[0.0334,0.55],[0.0334,0.44],[0.0,0.4275],[0.0,0.2675],[0.0608,0.2575],[0.0973,0.22],[0.4924,0.2],[0.4954,0.13],[0.4742,0.0675],[0.4894,0.0225],[0.997,0.03],[0.997,0.2125],[0.9757,0.2125],[0.9635,0.1825],[0.9514,0.1825],[0.9453,0.1975],[0.921,0.1925],[0.9149,0.1675],[0.8663,0.1725],[0.8419,0.195],[0.8419,0.225],[0.8693,0.2425],[0.8784,0.265],[0.8632,0.565],[0.7933,0.7025],[0.7416,0.775],[0.7234,0.8475],[0.6535,0.8875],[0.4894,0.905],[0.4498,0.94],[0.3708,0.9825],[0.3313,0.98],[0.2979,0.9575]],"c":"#babbbb"},"p032":{"o":[[0.453,0.975],[0.4387,0.9675],[0.4387,0.9275],[0.4615,0.8125],[0.4103,0.78],[0.4074,0.7525],[0.245,0.645],[0.1396,0.55],[0.1083,0.5075],[0.0798,0.44],[0.0684,0.3475],[0.0256,0.2125],[0.0342,0.1375],[0.0798,0.08],[0.1111,0.0575],[0.3048,0.035],[0.4672,0.0475],[0.51,0.035],[0.6467,0.025],[0.6866,0.05],[0.8262,0.06],[0.906,0.08],[0.9658,0.14],[0.9715,0.2],[0.9487,0.305],[0.9373,0.48],[0.8775,0.6675],[0.7635,0.77],[0.7179,0.795],[0.6667,0.8075],[0.6353,0.85],[0.6182,0.92],[0.5926,0.96],[0.5299,0.9775]],"c":"#cececc"},"p033":{"o":[[0.5327,0.9725],[0.4732,0.9825],[0.4524,0.9375],[0.4554,0.875],[0.4137,0.8525],[0.3423,0.845],[0.25,0.815],[0.1667,0.7175],[0.0208,0.3875],[0.0,0.365],[0.0,0.02],[0.4107,0.04],[0.5685,0.0575],[0.9167,0.0475],[0.9732,0.06],[0.9732,0.08],[0.9435,0.125],[0.9256,0.235],[0.881,0.3725],[0.8899,0.54],[0.8512,0.69],[0.8185,0.74],[0.7738,0.775],[0.7232,0.795],[0.6131,0.815],[0.5744,0.835],[0.5685,0.855],[0.5446,0.865],[0.5506,0.945]],"c":"#bcbdbc"},"p034":{"o":[[0.9439,0.91],[0.8632,0.9175],[0.8351,0.96],[0.7719,0.9775],[0.7088,0.975],[0.7053,0.93],[0.6947,0.9175],[0.6702,0.915],[0.2842,0.9225],[0.2667,0.9375],[0.0632,0.9175],[0.0386,0.7625],[0.0561,0.655],[0.0526,0.3275],[0.0316,0.07],[0.0456,0.0275],[0.9649,0.0275],[0.9509,0.3925],[0.9544,0.8825]],"c":"#c0c0bf"},"p035":{"o":[[0.9575,0.8631],[0.93,0.9087],[0.9,0.9278],[0.56,0.9278],[0.5275,0.943],[0.5175,0.9658],[0.505,0.9658],[0.4975,0.9392],[0.42,0.9278],[0.1175,0.9316],[0.0775,0.9163],[0.04,0.8631],[0.025,0.8023],[0.0275,0.1901],[0.0425,0.1065],[0.075,0.0608],[0.11,0.0418],[0.845,0.0456],[0.915,0.0608],[0.9575,0.1179],[0.97,0.1787],[0.97,0.8099]],"c":"#bbbbbb"},"p036":{"o":[[0.0937,0.9575],[0.0909,0.9325],[0.135,0.925],[0.135,0.885],[0.1708,0.8725],[0.2204,0.88],[0.2369,0.8575],[0.2259,0.8125],[0.2039,0.7925],[0.2039,0.725],[0.1873,0.7225],[0.1267,0.775],[0.1267,0.855],[0.1102,0.8575],[0.1047,0.7925],[0.0909,0.79],[0.0771,0.9],[0.0441,0.9],[0.0275,0.785],[0.0275,0.0425],[0.0744,0.0225],[0.0909,0.04],[0.9587,0.06],[0.9725,0.8925],[0.7466,0.915],[0.6391,0.83],[0.5399,0.78],[0.5317,0.8175],[0.4959,0.8225],[0.4904,0.93],[0.4601,0.9675],[0.4766,1.0],[0.168,1.0],[0.1322,0.96]],"c":"#bab7b5"},"p037":{"o":[[0.055,0.9515],[0.0375,0.3909],[0.025,0.3455],[0.0375,0.0364],[0.9975,0.0364],[0.9975,0.9303],[0.88,0.9485],[0.735,0.9364],[0.4425,0.9636],[0.2625,0.9545],[0.22,0.9697],[0.085,0.9697]],"c":"#c0bfbc"},"p038":{"o":[[0.9225,0.9101],[0.8975,0.964],[0.8775,0.964],[0.815,0.8129],[0.63,0.8921],[0.5675,0.8921],[0.535,0.8777],[0.3125,0.8957],[0.0375,0.8921],[0.025,0.8597],[0.0375,0.5576],[0.0675,0.3813],[0.07,0.2266],[0.0575,0.205],[0.0575,0.1763],[0.0875,0.1511],[0.225,0.1331],[0.2625,0.1151],[0.305,0.1151],[0.325,0.1439],[0.3775,0.1511],[0.4075,0.1259],[0.4675,0.1331],[0.475,0.1187],[0.505,0.1223],[0.5225,0.0863],[0.5375,0.0863],[0.5425,0.1079],[0.56,0.1187],[0.5775,0.0468],[0.5925,0.036],[0.665,0.0432],[0.675,0.0576],[0.7075,0.0504],[0.7775,0.0755],[0.7975,0.1583],[0.83,0.1871],[0.8575,0.3345],[0.86,0.4245],[0.92,0.4388],[0.9325,0.4856],[0.9475,0.5],[0.9125,0.6223],[0.965,0.6619],[0.9725,0.7194],[0.945,0.795]],"c":"#cdcdcb"},"p039":{"o":[[0.91,0.8927],[0.855,0.9435],[0.7675,0.9576],[0.18,0.952],[0.09,0.9068],[0.0525,0.8475],[0.0375,0.7571],[0.045,0.2373],[0.065,0.1554],[0.1225,0.1045],[0.17,0.0791],[0.2825,0.0508],[0.46,0.048],[0.5725,0.065],[0.79,0.0706],[0.86,0.113],[0.9425,0.1921],[0.96,0.2599],[0.96,0.5254],[0.94,0.661],[0.9375,0.8164]],"c":"#d7d7d6"},"p040":{"o":[[0.1889,0.9825],[0.1521,0.975],[0.129,0.955],[0.0507,0.765],[0.0369,0.6975],[0.0369,0.48],[0.1336,0.1875],[0.1659,0.1525],[0.235,0.12],[0.2166,0.0375],[0.235,0.0225],[0.3088,0.02],[0.3318,0.0275],[0.3318,0.0475],[0.2995,0.0775],[0.2903,0.115],[0.3733,0.14],[0.4516,0.1825],[0.5161,0.25],[0.5945,0.2875],[0.7235,0.4625],[0.7419,0.475],[0.765,0.475],[0.7604,0.5225],[0.9539,0.84],[0.9631,0.8825],[0.6129,0.945],[0.4009,0.95],[0.3733,0.96]],"c":"#c3c2c0"},"p041":{"o":[[0.09,0.9575],[0.072,0.9075],[0.0283,0.6525],[0.0283,0.4375],[0.0463,0.345],[0.0951,0.2125],[0.108,0.1175],[0.144,0.055],[0.2134,0.0275],[0.2596,0.0275],[0.5758,0.125],[0.653,0.165],[0.7481,0.17],[0.7892,0.2075],[0.8098,0.2625],[0.8149,0.3875],[0.8509,0.3925],[0.8946,0.3575],[0.9537,0.3375],[0.9871,0.2925],[0.9871,0.275],[0.9974,0.275],[0.9974,0.55],[0.9434,0.5625],[0.9203,0.6025],[0.8997,0.6025],[0.8483,0.55],[0.8201,0.54],[0.7866,0.665],[0.7352,0.74],[0.6093,0.83],[0.5321,0.845],[0.4781,0.88],[0.3496,0.9275],[0.2879,0.9375],[0.2339,0.9675],[0.1183,0.975]],"c":"#cfcfce"},"p042":{"o":[[0.1899,0.9675],[0.124,0.9425],[0.093,0.92],[0.0581,0.835],[0.0465,0.19],[0.0698,0.105],[0.124,0.06],[0.2171,0.035],[0.7984,0.0375],[0.8643,0.0525],[0.9341,0.0925],[0.9535,0.155],[0.938,0.34],[0.938,0.6675],[0.9535,0.8025],[0.9419,0.9],[0.9031,0.94],[0.814,0.9675]],"c":"#d1d1d1"},"p043":{"o":[[0.0772,0.975],[0.0638,0.9],[0.0403,0.0275],[0.1074,0.0375],[0.9128,0.0275],[0.9228,0.0475],[0.9228,0.2875],[0.9564,0.6525],[0.9597,0.925],[0.9497,0.9325]],"c":"#c6c6c5"},"p044":{"o":[[0.0585,0.9725],[0.0501,0.9225],[0.0641,0.8125],[0.0418,0.7025],[0.0251,0.1325],[0.0418,0.0525],[0.0724,0.035],[0.1894,0.035],[0.4206,0.0575],[0.4875,0.0325],[0.6462,0.02],[0.7019,0.0025],[0.9192,0.0025],[0.9025,0.08],[0.8858,0.3225],[0.8942,0.5225],[0.9109,0.6375],[0.9526,0.7375],[0.9721,0.84],[0.9694,0.8975],[0.8691,0.925],[0.727,0.94],[0.2451,0.9525],[0.1838,0.9725]],"c":"#c3c2bf"},"p045":{"o":[[0.0426,0.95],[0.0301,0.9125],[0.0276,0.145],[0.0576,0.0475],[0.0902,0.03],[0.792,0.04],[0.9023,0.05],[0.9599,0.0875],[0.9699,0.205],[0.9499,0.8125],[0.9323,0.9125],[0.8847,0.94],[0.812,0.9525],[0.0877,0.9725]],"c":"#d3d3d2"},"p046":{"o":[[0.865,0.9494],[0.77,0.9719],[0.0575,0.9579],[0.0,0.8961],[0.0125,0.7191],[0.01,0.5871],[0.0,0.5562],[0.0,0.3034],[0.02,0.2781],[0.0375,0.2163],[0.1675,0.1208],[0.215,0.0618],[0.2625,0.0309],[0.405,0.0393],[0.4225,0.059],[0.53,0.0478],[0.6,0.0983],[0.7025,0.0955],[0.7175,0.0618],[0.81,0.059],[0.865,0.1096],[0.905,0.1264],[0.96,0.2051],[0.96,0.4466],[0.9725,0.4775],[0.9725,0.5309],[0.95,0.6292],[0.945,0.8006],[0.9075,0.9017]],"c":"#cbcac8"},"p047":{"o":[[0.1486,0.9625],[0.0595,0.8675],[0.0514,0.8425],[0.0568,0.44],[0.0514,0.3575],[0.0297,0.3075],[0.0297,0.265],[0.0541,0.19],[0.0865,0.17],[0.1946,0.05],[0.2595,0.035],[0.7162,0.0325],[0.8649,0.0525],[0.9676,0.2],[0.9568,0.255],[0.9676,0.78],[0.9568,0.84],[0.9351,0.88],[0.8784,0.93],[0.7892,0.9525],[0.3459,0.9725]],"c":"#d2d2d1"},"p048":{"o":[[0.0842,0.9675],[0.0572,0.9425],[0.0505,0.91],[0.0539,0.6775],[0.037,0.605],[0.037,0.48],[0.0606,0.3925],[0.0673,0.1425],[0.101,0.085],[0.1582,0.06],[0.3838,0.0575],[0.4949,0.0325],[0.7407,0.0425],[0.8485,0.07],[0.9091,0.12],[0.9461,0.1275],[0.9529,0.15],[0.9529,0.8625],[0.9259,0.87],[0.8384,0.945],[0.7609,0.97]],"c":"#d4d3d2"},"p049":{"o":[[0.0603,0.96],[0.0402,0.9075],[0.0374,0.355],[0.0402,0.1975],[0.0575,0.155],[0.0891,0.14],[0.1868,0.14],[0.2126,0.085],[0.2443,0.055],[0.319,0.035],[0.7615,0.0425],[0.8247,0.0825],[0.8506,0.14],[0.9109,0.14],[0.9368,0.15],[0.954,0.18],[0.9569,0.89],[0.9425,0.95],[0.9195,0.9625],[0.0891,0.9675]],"c":"#d4d4d3"},"p050":{"o":[[0.0906,0.9475],[0.0719,0.92],[0.0531,0.44],[0.0563,0.225],[0.0875,0.13],[0.1531,0.08],[0.2344,0.055],[0.5312,0.0475],[0.8,0.0525],[0.9062,0.1025],[0.9281,0.17],[0.9437,0.835],[0.9313,0.88],[0.8469,0.93],[0.7406,0.945],[0.4188,0.9575],[0.1156,0.9575]],"c":"#d6d6d5"},"p051":{"o":[[0.0576,0.9],[0.0333,0.8575],[0.0515,0.5925],[0.0273,0.4825],[0.0333,0.3875],[0.0545,0.3375],[0.0364,0.24],[0.0455,0.185],[0.1,0.165],[0.1727,0.16],[0.2333,0.19],[0.2576,0.19],[0.3636,0.1325],[0.5939,0.055],[0.8818,0.0225],[0.9333,0.025],[0.9515,0.255],[0.9667,0.9675],[0.6485,0.9775],[0.6152,0.9575],[0.5758,0.9025],[0.3485,0.9025],[0.203,0.945],[0.1485,0.945]],"c":"#cbcbc9"},"p052":{"o":[[0.0305,0.9675],[0.0332,0.925],[0.1025,0.875],[0.1274,0.815],[0.1856,0.775],[0.1524,0.545],[0.1302,0.4925],[0.133,0.32],[0.1053,0.255],[0.1191,0.0025],[0.3241,0.0025],[0.3435,0.025],[0.5208,0.105],[0.6371,0.14],[0.8283,0.14],[0.9141,0.1175],[0.964,0.14],[0.9723,0.165],[0.9224,0.475],[0.928,0.6325],[0.903,0.71],[0.8947,0.79],[0.8975,0.95],[0.8089,0.955],[0.6316,0.895],[0.4875,0.9575],[0.2161,0.96],[0.0803,0.9775]],"c":"#cececc"},"p053":{"o":[[0.8784,0.975],[0.8359,0.9775],[0.766,0.9325],[0.5137,0.9275],[0.2705,0.895],[0.1003,0.86],[0.0334,0.825],[0.0365,0.59],[0.0578,0.445],[0.0973,0.32],[0.0942,0.1825],[0.0578,0.1475],[0.0486,0.12],[0.0638,0.0425],[0.1094,0.03],[0.2188,0.0425],[0.3799,0.025],[0.5258,0.025],[0.693,0.05],[0.7751,0.05],[0.8754,0.0725],[0.8906,0.0325],[0.924,0.03],[0.9544,0.11],[0.9544,0.1525],[0.924,0.1675],[0.924,0.185],[0.9635,0.215],[0.9544,0.3175],[0.924,0.39],[0.9392,0.4175],[0.9331,0.51],[0.9726,0.73],[0.9422,0.805],[0.921,0.9275]],"c":"#cacac8"},"p054":{"o":[[0.025,0.9297],[0.0375,0.6881],[0.135,0.2569],[0.175,0.1865],[0.19,0.1131],[0.215,0.0856],[0.3075,0.0306],[0.345,0.0306],[0.4225,0.0673],[0.6025,0.0642],[0.6575,0.0826],[0.73,0.1468],[0.8775,0.3456],[0.93,0.4771],[0.9975,0.4924],[0.9975,0.6024],[0.97,0.6269],[0.905,0.6147],[0.845,0.7217],[0.78,0.8043],[0.6725,0.8502],[0.5575,0.9266],[0.365,0.9511],[0.3,0.9725],[0.16,0.9602]],"c":"#cfcecc"},"p055":{"o":[[0.1846,0.9575],[0.1308,0.93],[0.1,0.8975],[0.0731,0.8025],[0.0731,0.5475],[0.05,0.29],[0.05,0.14],[0.0615,0.115],[0.1385,0.055],[0.2231,0.0375],[0.4154,0.0425],[0.7346,0.035],[0.7808,0.0425],[0.8654,0.0825],[0.9,0.145],[0.9115,0.5475],[0.9462,0.775],[0.9462,0.8475],[0.9308,0.8875],[0.8923,0.9225],[0.8231,0.95],[0.4154,0.96],[0.3308,0.97],[0.2577,0.97]],"c":"#d5d5d4"},"p056":{"o":[[0.0705,1.0],[0.0449,0.965],[0.0449,0.925],[0.0641,0.9125],[0.1218,0.91],[0.1538,0.9],[0.1667,0.86],[0.4038,0.5625],[0.391,0.4625],[0.3526,0.415],[0.3654,0.305],[0.3205,0.2875],[0.2436,0.2825],[0.2308,0.2625],[0.2949,0.2275],[0.4038,0.215],[0.4231,0.16],[0.5577,0.025],[0.7372,0.025],[0.9359,0.055],[0.9487,0.12],[0.8526,0.245],[0.8526,0.3725],[0.7885,0.5575],[0.7692,0.68],[0.6923,0.855],[0.641,0.8825],[0.5897,0.95],[0.5256,1.0],[0.3077,1.0],[0.2628,0.9725],[0.2179,0.9675],[0.1538,0.9725],[0.1474,1.0]],"c":"#c1c2c1"},"p057":{"o":[[0.0425,0.9635],[0.0425,0.4213],[0.0225,0.1208],[0.025,0.0534],[0.035,0.0365],[0.18,0.0506],[0.265,0.0843],[0.495,0.0646],[0.6025,0.0899],[0.695,0.0365],[0.78,0.0253],[0.8475,0.0309],[0.89,0.0646],[0.905,0.118],[0.915,0.25],[0.94,0.3371],[0.96,0.5618],[0.985,0.677],[0.98,0.7669],[0.9975,0.809],[0.9975,0.8539],[0.9725,0.8876],[0.7725,0.9326],[0.735,0.9298],[0.6975,0.9017],[0.575,0.9185],[0.39,0.9242],[0.1725,0.9747]],"c":"#c9c9c7"},"p058":{"o":[[0.069,0.985],[0.1609,0.4925],[0.4598,0.0025],[0.5747,0.0025],[0.5862,0.01],[0.9195,0.0175],[0.6092,0.515],[0.5057,0.9825]],"c":"#a9aca9"},"p059":{"o":[[0.0825,0.9544],[0.065,0.9342],[0.04,0.6835],[0.0225,0.119],[0.0425,0.0658],[0.09,0.0456],[0.2375,0.0304],[0.555,0.0354],[0.7375,0.0253],[0.905,0.0354],[0.9425,0.0506],[0.97,0.0987],[0.9725,0.481],[0.96,0.8861],[0.94,0.9468],[0.9075,0.9646],[0.605,0.9772],[0.195,0.9747]],"c":"#c9c9c9"},"p060":{"o":[[0.9012,1.0],[0.4074,1.0],[0.3827,0.94],[0.2963,0.8975],[0.2716,0.82],[0.1975,0.7825],[0.0864,0.5925],[0.0864,0.4325],[0.1358,0.3125],[0.1481,0.1475],[0.2222,0.0775],[0.2222,0.035],[0.2963,0.0225],[0.4198,0.0225],[0.716,0.045],[0.8272,0.07],[0.7901,0.1],[0.8148,0.15],[0.7531,0.355],[0.8148,0.49],[0.7778,0.5475],[0.8272,0.665],[0.8025,0.7175],[0.8395,0.785],[0.8148,0.9025],[0.8642,0.9325]],"c":"#b9bec1"},"p061":{"o":[[0.0933,0.9825],[0.2133,0.0025],[0.8933,0.0025],[0.84,0.9825]],"c":"#a6a5a0"},"p062":{"o":[[0.2193,0.9825],[0.0614,0.575],[0.114,0.0025],[0.7807,0.0025],[0.9298,0.5725],[0.7368,0.9825]],"c":"#acaca6"},"p063":{"o":[[0.688,0.98],[0.6429,0.975],[0.5489,0.935],[0.485,0.94],[0.4323,0.96],[0.3609,0.9575],[0.282,0.9325],[0.2406,0.9],[0.2218,0.8675],[0.1391,0.87],[0.0301,0.8525],[0.0677,0.0425],[0.0789,0.0325],[0.2481,0.035],[0.2707,0.0225],[0.3158,0.03],[0.4023,0.025],[0.797,0.0575],[0.9662,0.0625],[0.9286,0.515],[0.9173,0.88],[0.6692,0.885],[0.6617,0.91],[0.6842,0.9325]],"c":"#c3c3c3"},"p064":{"o":[[0.935,0.9434],[0.9125,0.9698],[0.815,0.9698],[0.425,0.9321],[0.1925,0.9283],[0.0875,0.9094],[0.0525,0.8453],[0.045,0.7245],[0.03,0.6679],[0.0225,0.3094],[0.05,0.2377],[0.05,0.2113],[0.0225,0.2],[0.0225,0.1283],[0.0475,0.1132],[0.0925,0.0491],[0.1325,0.034],[0.88,0.0604],[0.915,0.0717],[0.96,0.1321],[0.975,0.2],[0.9725,0.6038],[0.96,0.8453]],"c":"#c6c5c3"},"p065":{"o":[[0.723,1.0],[0.6284,1.0],[0.6284,0.955],[0.6014,0.95],[0.4291,0.965],[0.3378,0.955],[0.25,0.98],[0.25,0.9625],[0.2196,0.9575],[0.1959,0.9375],[0.0236,0.935],[0.0777,0.42],[0.098,0.05],[0.1149,0.02],[0.973,0.075],[0.9324,0.545],[0.8412,0.545],[0.8243,0.7725],[0.7601,0.8925]],"c":"#c1c0be"},"p066":{"o":[[0.9564,0.9825],[0.9128,0.98],[0.81,0.9325],[0.729,0.93],[0.5857,0.905],[0.3302,0.9],[0.1931,0.875],[0.1121,0.895],[0.0623,0.945],[0.0312,0.9375],[0.0093,0.7625],[0.028,0.5],[0.0312,0.1675],[0.0498,0.14],[0.0374,0.0575],[0.1308,0.0525],[0.1807,0.0675],[0.2056,0.0875],[0.7352,0.09],[0.838,0.1075],[0.8785,0.07],[0.8847,0.02],[0.9377,0.0325],[0.9564,0.0775],[0.9657,0.22],[0.9439,0.87],[0.9751,0.965]],"c":"#bfbfbe"},"p067":{"o":[[0.0323,0.98],[0.0235,0.94],[0.0411,0.8725],[0.0704,0.84],[0.0674,0.3975],[0.0293,0.045],[0.1173,0.0525],[0.2258,0.0375],[0.6657,0.0475],[0.7478,0.0625],[0.8944,0.0225],[0.9501,0.0325],[0.9707,0.065],[0.9648,0.12],[0.9883,0.475],[0.9971,0.4775],[0.9971,0.9325],[0.9296,0.935],[0.8886,0.89],[0.4633,0.9425]],"c":"#c3c2c1"},"p068":{"o":[[0.0236,0.9775],[0.0236,0.9325],[0.0442,0.8725],[0.0531,0.4775],[0.0295,0.1725],[0.059,0.025],[0.0796,0.0225],[0.1209,0.055],[0.3422,0.05],[0.41,0.065],[0.587,0.0675],[0.7611,0.1025],[0.9322,0.0325],[0.9528,0.2175],[0.9469,0.805],[0.9971,0.8675],[0.9971,0.93],[0.1976,0.9275],[0.1239,0.97]],"c":"#c1c1c0"},"p069":{"o":[[0.7463,0.975],[0.7021,0.98],[0.6932,0.9225],[0.3569,0.9325],[0.0826,0.88],[0.0,0.8875],[0.0,0.775],[0.0619,0.705],[0.0914,0.4975],[0.0855,0.18],[0.1003,0.1325],[0.0796,0.06],[0.0826,0.0225],[0.115,0.025],[0.1947,0.085],[0.2743,0.0625],[0.3392,0.06],[0.5044,0.1025],[0.7788,0.1025],[0.8673,0.1175],[0.9145,0.1175],[0.9381,0.105],[0.9735,0.11],[0.9735,0.145],[0.941,0.2125],[0.944,0.41],[0.9174,0.83],[0.8909,0.84],[0.8584,0.8675],[0.8466,0.9],[0.8201,0.91]],"c":"#c3c3c1"},"p070":{"o":[[0.9493,0.98],[0.3041,0.95],[0.0304,0.95],[0.0777,0.025],[0.9696,0.035],[0.9527,0.345]],"c":"#c4c4c3"},"p071":{"o":[[0.9598,0.9775],[0.808,0.9825],[0.6786,1.0],[0.6741,0.9925],[0.5848,0.99],[0.2768,0.94],[0.1696,0.9025],[0.1429,0.8825],[0.0491,0.89],[0.0312,0.0675],[0.0446,0.0575],[0.1384,0.055],[0.1607,0.035],[0.2768,0.045],[0.4241,0.0225],[0.6205,0.0225],[0.683,0.04],[0.7455,0.14],[0.8125,0.455],[0.8973,0.7425],[0.8839,0.8675],[0.9598,0.905]],"c":"#c2c3c1"},"p072":{"o":[[0.8826,0.96],[0.7509,0.955],[0.7331,0.9675],[0.637,0.9725],[0.5374,0.945],[0.427,0.935],[0.3701,0.945],[0.1744,0.93],[0.0427,0.9375],[0.1068,0.155],[0.1246,0.0975],[0.2278,0.1025],[0.2456,0.08],[0.3203,0.035],[0.3915,0.03],[0.6335,0.05],[0.6655,0.0725],[0.6833,0.1225],[0.6975,0.13],[0.9537,0.1425],[0.9075,0.5925],[0.8932,0.945]],"c":"#cdcdcc"},"p073":{"o":[[0.1802,1.0],[0.1837,0.975],[0.1484,0.9475],[0.1025,0.9425],[0.0989,0.89],[0.0813,0.88],[0.0283,0.8775],[0.0919,0.03],[0.1307,0.02],[0.3887,0.04],[0.9682,0.0575],[0.8869,0.9],[0.9117,0.935],[0.894,0.9625],[0.894,1.0],[0.8693,1.0],[0.8587,0.9775],[0.8021,0.9775],[0.7562,1.0],[0.3569,1.0],[0.3534,0.9925],[0.3322,1.0]],"c":"#bbbbb9"},"p074":{"o":[[0.9975,0.888],[0.965,0.8984],[0.8275,0.8906],[0.79,0.9089],[0.7725,0.888],[0.7275,0.875],[0.575,0.8776],[0.5575,0.8906],[0.5125,0.8802],[0.4925,0.974],[0.4625,0.9792],[0.4325,0.9219],[0.4275,0.875],[0.385,0.8906],[0.355,0.8672],[0.23,0.8724],[0.21,0.9036],[0.175,0.9115],[0.155,0.8932],[0.07,0.8854],[0.0,0.8464],[0.0,0.0286],[0.5575,0.0312],[0.595,0.0495],[0.6525,0.0469],[0.665,0.0703],[0.73,0.0859],[0.7375,0.112],[0.775,0.151],[0.7925,0.2682],[0.8175,0.263],[0.8175,0.2318],[0.845,0.1797],[0.8775,0.1797],[0.9175,0.1458],[0.9325,0.1458],[0.9525,0.1719],[0.9975,0.1771]],"c":"#b7b4af"},"p075":{"o":[[0.3644,0.9825],[0.2712,0.97],[0.1525,0.935],[0.0763,0.9225],[0.0593,0.9025],[0.1356,0.8925],[0.1864,0.87],[0.2034,0.825],[0.2797,0.7625],[0.2797,0.7125],[0.4068,0.5075],[0.4237,0.4325],[0.3814,0.365],[0.3814,0.21],[0.4068,0.11],[0.5169,0.035],[0.6186,0.0225],[0.8305,0.0225],[0.8729,0.0275],[0.9322,0.05],[0.9322,0.0925],[0.8983,0.145],[0.8729,0.305],[0.822,0.4175],[0.822,0.555],[0.7966,0.59],[0.8136,0.655],[0.7627,0.69],[0.6525,0.825],[0.5593,0.8775],[0.5339,0.965],[0.4322,0.9825]],"c":"#c4c6c5"},"p076":{"o":[[0.0327,1.0],[0.0473,0.7675],[0.1309,0.4175],[0.1418,0.3025],[0.1927,0.2325],[0.1782,0.1575],[0.1891,0.125],[0.5236,0.1425],[0.5455,0.0925],[0.5309,0.0875],[0.5164,0.0225],[0.7273,0.0225],[0.7818,0.085],[0.7782,0.165],[0.7491,0.21],[0.8509,0.285],[0.8982,0.2675],[0.9164,0.2425],[0.9127,0.19],[0.8873,0.1475],[0.9018,0.13],[0.8982,0.07],[0.8582,0.0325],[0.8764,0.0225],[0.9673,0.02],[0.9636,0.9725],[0.4945,1.0]],"c":"#c7c7c5"},"p077":{"o":[[0.7575,0.9359],[0.6525,0.9666],[0.5825,0.9554],[0.3575,0.9526],[0.305,0.9164],[0.2425,0.8997],[0.1975,0.8607],[0.1325,0.7632],[0.065,0.6852],[0.0325,0.5822],[0.03,0.5209],[0.0575,0.3621],[0.0825,0.2897],[0.11,0.2396],[0.155,0.2006],[0.22,0.117],[0.3175,0.0446],[0.39,0.0362],[0.4475,0.0501],[0.4825,0.0362],[0.52,0.0362],[0.545,0.0529],[0.7675,0.0836],[0.83,0.1142],[0.905,0.2033],[0.9175,0.2563],[0.9475,0.3203],[0.96,0.39],[0.965,0.585],[0.9225,0.6657],[0.875,0.8134],[0.82,0.8914]],"c":"#d7d7d6"},"p078":{"o":[[0.0275,0.8566],[0.02,0.766],[0.03,0.7472],[0.03,0.7094],[0.0425,0.6906],[0.0275,0.6038],[0.05,0.5623],[0.04,0.3811],[0.04,0.1396],[0.0225,0.0566],[0.255,0.034],[0.295,0.0566],[0.4425,0.0755],[0.9775,0.0981],[0.96,0.1736],[0.8925,0.1774],[0.8775,0.1962],[0.885,0.234],[0.8425,0.2528],[0.8425,0.2717],[0.87,0.3132],[0.895,0.4151],[0.895,0.5925],[0.8775,0.634],[0.885,0.7283],[0.8475,0.8],[0.7825,0.8226],[0.6975,0.8792],[0.51,0.9434],[0.43,0.9358],[0.2675,0.966],[0.1625,0.966],[0.0925,0.9019],[0.085,0.8604],[0.05,0.8792]],"c":"#c7c5c2"},"p079":{"o":[[0.9643,0.98],[0.8071,0.97],[0.5679,0.98],[0.2643,0.96],[0.1643,0.965],[0.1464,0.9575],[0.0679,0.7725],[0.0393,0.1125],[0.0286,0.0575],[0.0536,0.04],[0.2179,0.05],[0.4214,0.025],[0.7679,0.0525],[0.7786,0.025],[0.8036,0.0225],[0.8821,0.085],[0.9179,0.175],[0.9214,0.4675],[0.9429,0.755],[0.9679,0.895]],"c":"#c0bfbf"},"p080":{"o":[[0.1201,1.0],[0.1089,0.9825],[0.1117,0.905],[0.0866,0.7225],[0.0223,0.4525],[0.0279,0.42],[0.0782,0.36],[0.0754,0.0625],[0.1034,0.0275],[0.2849,0.04],[0.338,0.025],[0.4022,0.025],[0.4777,0.0675],[0.5615,0.205],[0.567,0.2875],[0.6955,0.3825],[0.743,0.4575],[0.8743,0.5425],[0.9721,0.67],[0.9721,0.69],[0.9581,0.69],[0.9274,0.6625],[0.7961,0.615],[0.7709,0.615],[0.7318,0.6475],[0.7402,0.685],[0.7291,0.7125],[0.6955,0.7075],[0.6676,0.72],[0.6425,0.71],[0.6369,0.73],[0.5866,0.7375],[0.4777,0.7],[0.4777,0.7825],[0.4469,0.7825],[0.4078,0.8075],[0.3101,0.825],[0.2709,0.825],[0.243,0.8075],[0.2346,0.8725],[0.1816,0.9325],[0.162,1.0]],"c":"#cececc"},"p081":{"o":[[0.0513,0.9825],[0.0577,0.5925],[0.0385,0.5625],[0.0224,0.485],[0.0224,0.375],[0.0481,0.35],[0.0481,0.0225],[0.5385,0.0375],[0.5833,0.175],[0.6859,0.175],[0.7853,0.16],[0.9712,0.2025],[0.9263,0.3475],[0.9135,0.5175],[0.8814,0.615],[0.8878,0.685],[0.8269,0.7025],[0.5769,0.705],[0.4808,0.745],[0.4359,0.745],[0.4135,0.7275],[0.3814,0.7375],[0.3622,0.6975],[0.3365,0.7],[0.3013,0.7425],[0.2083,0.7425],[0.1827,0.7125],[0.1571,0.715],[0.1442,0.7375],[0.1154,0.745],[0.0994,0.7875],[0.1058,0.8425],[0.1186,0.8525],[0.1122,0.8925],[0.1346,0.91],[0.125,0.945],[0.1538,0.9575],[0.1538,0.975]],"c":"#c0bfbe"},"p082":{"o":[[0.0338,1.0],[0.0462,0.9],[0.0277,0.6975],[0.0831,0.515],[0.0677,0.4475],[0.0769,0.23],[0.1231,0.195],[0.1138,0.115],[0.0831,0.1],[0.0892,0.075],[0.0677,0.065],[0.0585,0.035],[0.1631,0.025],[0.6277,0.04],[0.64,0.0525],[0.9385,0.0725],[0.9662,0.0825],[0.9692,0.1075],[0.9415,0.1525],[0.9138,0.2625],[0.9015,0.365],[0.9446,0.7725],[0.9385,0.845],[0.9046,0.9325],[0.9262,1.0],[0.7908,1.0],[0.7754,0.9725],[0.6862,0.955],[0.6431,0.925],[0.5108,0.93],[0.4154,0.9525],[0.16,0.9525],[0.0862,0.9725],[0.0677,1.0]],"c":"#c8c9c8"},"p083":{"o":[[0.9575,0.9694],[0.03,0.9558],[0.0,0.034],[0.9775,0.034]],"c":"#adaeab"},"p084":{"o":[[0.9225,0.9642],[0.2975,0.9433],[0.2525,0.9343],[0.2375,0.8985],[0.2075,0.8985],[0.1975,0.7851],[0.2225,0.7582],[0.2075,0.3612],[0.2,0.3373],[0.14,0.2925],[0.1325,0.2597],[0.115,0.2418],[0.115,0.2179],[0.08,0.1881],[0.08,0.1672],[0.0575,0.1343],[0.025,0.1134],[0.03,0.0537],[0.06,0.0358],[0.9675,0.0597],[0.9725,0.1373]],"c":"#cacaca"},"p085":{"o":[[0.75,0.9675],[0.7176,0.965],[0.7147,0.94],[0.6882,0.9075],[0.6853,0.84],[0.6559,0.8025],[0.4765,0.7925],[0.4235,0.805],[0.3471,0.7925],[0.2088,0.7975],[0.1147,0.77],[0.0676,0.7325],[0.0382,0.6425],[0.0588,0.2025],[0.0765,0.11],[0.1294,0.06],[0.2029,0.035],[0.8294,0.0475],[0.8941,0.0675],[0.9382,0.1075],[0.9588,0.175],[0.9441,0.6975],[0.9265,0.735],[0.8912,0.7675],[0.8059,0.8025],[0.7971,0.9075]],"c":"#d5d5d5"},"p086":{"o":[[0.0594,0.9825],[0.0455,0.9],[0.028,0.0275],[0.3427,0.0425],[0.9476,0.05],[0.965,0.9175],[0.542,0.955]],"c":"#bababb"},"p087":{"o":[[0.1275,0.9399],[0.085,0.8642],[0.08,0.8225],[0.04,0.8172],[0.0275,0.7598],[0.0325,0.658],[0.0475,0.6371],[0.0675,0.6345],[0.075,0.6136],[0.0875,0.141],[0.095,0.1044],[0.1175,0.0705],[0.155,0.047],[0.295,0.0287],[0.955,0.0418],[0.97,0.9504],[0.96,0.9582],[0.685,0.953],[0.57,0.9661],[0.4875,0.953],[0.45,0.9713],[0.315,0.9739],[0.2225,0.9661],[0.195,0.9504]],"c":"#d0d0ce"},"p088":{"o":[[0.9048,0.9275],[0.8496,0.955],[0.7895,0.9625],[0.1729,0.9575],[0.1153,0.94],[0.0652,0.8975],[0.0376,0.815],[0.0401,0.2775],[0.0501,0.1475],[0.1003,0.075],[0.1303,0.055],[0.1955,0.0375],[0.4586,0.0475],[0.8095,0.0425],[0.8622,0.055],[0.9248,0.0975],[0.9524,0.1425],[0.9599,0.1775],[0.9574,0.8275],[0.9348,0.895]],"c":"#d5d5d4"},"p089":{"o":[[0.9498,0.97],[0.8558,0.975],[0.8652,0.865],[0.8527,0.8275],[0.8276,0.8125],[0.3229,0.84],[0.2727,0.8725],[0.2382,0.9225],[0.2194,0.9225],[0.2006,0.8875],[0.1536,0.8875],[0.1379,0.875],[0.1348,0.825],[0.0972,0.8075],[0.0909,0.7225],[0.1944,0.7125],[0.2539,0.6825],[0.2602,0.455],[0.2257,0.3975],[0.1223,0.39],[0.1254,0.37],[0.2226,0.375],[0.2288,0.3525],[0.1536,0.3525],[0.0533,0.3225],[0.0345,0.055],[0.8997,0.0275],[0.9655,0.785]],"c":"#cfcfcf"},"p090":{"o":[[0.8517,0.975],[0.6938,0.9725],[0.0478,0.9275],[0.0478,0.895],[0.177,0.61],[0.2392,0.6075],[0.1579,0.53],[0.1531,0.3775],[0.0718,0.2875],[0.0718,0.2025],[0.11,0.1525],[0.1722,0.1125],[0.4737,0.0275],[0.6124,0.0275],[0.7464,0.05],[0.8325,0.0925],[0.8756,0.14],[0.8804,0.2025],[0.8469,0.2775],[0.9426,0.4025],[0.9426,0.4825],[0.8756,0.555],[0.7225,0.6325],[0.7273,0.645],[0.9139,0.6575],[0.9282,0.665]],"c":"#d0d1cf"},"p091":{"o":[[0.6488,0.98],[0.5366,0.9825],[0.4098,0.9675],[0.3415,0.945],[0.2878,0.895],[0.2634,0.845],[0.2634,0.7925],[0.2878,0.735],[0.3415,0.69],[0.4195,0.6475],[0.4683,0.6325],[0.5512,0.6275],[0.5561,0.6125],[0.4634,0.5],[0.4195,0.485],[0.322,0.4825],[0.2732,0.465],[0.0927,0.295],[0.0439,0.2],[0.0341,0.13],[0.1366,0.0875],[0.122,0.0425],[0.1317,0.0275],[0.2439,0.02],[0.2634,0.055],[0.2976,0.0775],[0.4049,0.0875],[0.439,0.1025],[0.5073,0.26],[0.678,0.3875],[0.678,0.4125],[0.5951,0.4575],[0.5951,0.475],[0.7171,0.63],[0.7366,0.6425],[0.8488,0.6675],[0.9561,0.7425],[0.961,0.8],[0.9268,0.8725],[0.8293,0.9275]],"c":"#c0c3bf"},"p092":{"o":[[0.1392,0.9675],[0.0802,0.94],[0.0464,0.86],[0.0422,0.13],[0.0717,0.0625],[0.1055,0.04],[0.1561,0.0275],[0.7679,0.0375],[0.8481,0.0475],[0.9114,0.08],[0.9409,0.125],[0.9409,0.6875],[0.9536,0.81],[0.9283,0.9125],[0.8861,0.945],[0.827,0.96],[0.3713,0.975],[0.1772,0.975]],"c":"#c4c4c3"},"p093":{"o":[[0.0,0.965],[0.0,0.725],[0.0101,0.7225],[0.0168,0.6525],[0.0537,0.6],[0.0638,0.185],[0.0403,0.16],[0.0168,0.09],[0.0235,0.045],[0.047,0.0375],[0.5872,0.04],[0.9698,0.02],[0.9664,0.0925],[0.9362,0.1375],[0.9094,0.15],[0.9027,0.1775],[0.9161,0.415],[0.9329,0.49],[0.9497,0.935],[0.5268,0.94],[0.4497,0.9625],[0.4329,0.98],[0.3758,0.985]],"c":"#b7b8b9"},"p094":{"o":[[0.9694,0.9675],[0.9218,0.9825],[0.7687,0.9825],[0.6395,0.9675],[0.0238,0.945],[0.0408,0.74],[0.1224,0.6],[0.0918,0.415],[0.0986,0.2525],[0.0884,0.22],[0.0408,0.1675],[0.0476,0.145],[0.0952,0.11],[0.3571,0.08],[0.4116,0.065],[0.4558,0.03],[0.7925,0.0325],[0.8571,0.02],[0.9524,0.0275],[0.9592,0.075],[0.9252,0.1575],[0.9354,0.26],[0.9252,0.3575],[0.9422,0.5175],[0.9388,0.66],[0.9728,0.8775]],"c":"#b7b8b9"},"p095":{"o":[[0.8475,0.9825],[0.7119,0.9825],[0.678,0.9625],[0.5847,0.945],[0.5339,0.9175],[0.5254,0.88],[0.4831,0.85],[0.4576,0.8025],[0.4153,0.7825],[0.2627,0.64],[0.2458,0.5675],[0.161,0.4725],[0.1356,0.345],[0.1017,0.29],[0.1186,0.23],[0.0847,0.2125],[0.0593,0.16],[0.0593,0.03],[0.1102,0.0025],[0.5,0.0025],[0.4915,0.065],[0.5424,0.17],[0.5424,0.2675],[0.5847,0.375],[0.7458,0.615],[0.7966,0.7375],[0.9322,0.885],[0.9237,0.925]],"c":"#b2b2ac"},"p096":{"o":[[0.9257,0.9825],[0.8401,0.9575],[0.6952,0.94],[0.6357,0.92],[0.4833,0.9125],[0.3271,0.935],[0.2007,0.9375],[0.1078,0.9],[0.0632,0.855],[0.0297,0.79],[0.0297,0.555],[0.0855,0.0475],[0.1041,0.0225],[0.2416,0.0275],[0.3271,0.075],[0.3569,0.07],[0.4126,0.03],[0.4833,0.0375],[0.5985,0.145],[0.6394,0.165],[0.7249,0.185],[0.7881,0.295],[0.8587,0.31],[0.8773,0.3225],[0.9368,0.45],[0.9628,0.6275],[0.9665,0.8225],[0.9517,0.9],[0.9257,0.93]],"c":"#cac9c8"},"p097":{"o":[[0.0687,0.9825],[0.055,0.97],[0.0344,0.8625],[0.0412,0.81],[0.0275,0.7425],[0.0206,0.135],[0.0344,0.0025],[0.8522,0.015],[0.9244,0.03],[0.9519,0.085],[0.9622,0.215],[0.9725,0.895],[0.9588,0.9725],[0.732,0.985]],"c":"#b9bab9"},"p098":{"o":[[0.9337,0.9675],[0.8386,0.9575],[0.0403,0.945],[0.0692,0.0425],[0.1124,0.0325],[0.5965,0.0375],[0.9597,0.055],[0.9452,0.9325]],"c":"#d5d4d3"},"p099":{"o":[[0.0519,0.9675],[0.0403,0.895],[0.0634,0.715],[0.0692,0.4625],[0.1009,0.39],[0.1383,0.345],[0.1412,0.3175],[0.1182,0.24],[0.0432,0.1475],[0.0346,0.0875],[0.121,0.06],[0.5014,0.03],[0.8818,0.0475],[0.9395,0.065],[0.9625,0.0925],[0.9366,0.955],[0.8184,0.965],[0.6945,0.9425],[0.5562,0.9675]],"c":"#d1d1cf"},"p100":{"o":[[0.1091,0.945],[0.0436,0.895],[0.0327,0.8375],[0.0291,0.155],[0.0436,0.11],[0.1091,0.0575],[0.2545,0.03],[0.72,0.025],[0.9273,0.05],[0.9491,0.085],[0.9636,0.275],[0.9636,0.775],[0.9491,0.9325],[0.9273,0.9475],[0.8545,0.9675],[0.5164,0.98],[0.2655,0.975]],"c":"#c0c1bf"},"p101":{"o":[[0.77,0.9625],[0.7003,0.98],[0.6655,0.9425],[0.6063,0.9125],[0.5889,0.915],[0.5819,0.945],[0.561,0.945],[0.5436,0.925],[0.5296,0.925],[0.5157,0.955],[0.4878,0.9575],[0.453,0.89],[0.4564,0.8725],[0.4808,0.8575],[0.4774,0.845],[0.4216,0.855],[0.2439,0.845],[0.1847,0.8125],[0.0557,0.4],[0.0488,0.17],[0.0279,0.13],[0.0314,0.1025],[0.0836,0.085],[0.439,0.0875],[0.5889,0.06],[0.9686,0.0225],[0.9512,0.06],[0.899,0.08],[0.9164,0.2775],[0.8641,0.6875],[0.7387,0.805],[0.7422,0.8175],[0.77,0.825],[0.8014,0.8925],[0.8014,0.94]],"c":"#c6cacc"}};
+// 厚さ：袋は薄く、トレーのパックは中くらい、生野菜はふっくら
+function thick(name) {
+  const k = kindOf(name);
+  return ['pouch', 'bagPack'].includes(k) ? 0.035 : ['mushroom', 'tomatoPack', 'greenPack'].includes(k) ? 0.05 : k === 'leafy' ? 0.06 : 0.08;
+}
+function solidGeo(pts, w, h, T) {
+  const bev = Math.min(T * 0.4, 0.016), sh = new THREE.Shape();
+  const P = pts.map(([u, v]) => new THREE.Vector2((u - 0.5) * w * (1 - 2 * bev / w), (v - 0.5) * h * (1 - 2 * bev / h)));
+  sh.setFromPoints(P);
+  const g = new THREE.ExtrudeGeometry(sh, { depth: T - 2 * bev, bevelEnabled: true, bevelThickness: bev, bevelSize: bev, bevelSegments: 3, curveSegments: 1 });
+  g.translate(0, 0, -(T - 2 * bev) / 2);
+  // 表（+z）・裏（-z）・側面の3つに分け直し、写真の位置で UV を付ける
+  const pos = g.attributes.position, nor = g.attributes.normal, tri = { f: [], b: [], s: [] };
+  const cap = g.groups[0];
+  for (let i = 0; i < pos.count; i += 3) {
+    const inCap = i >= cap.start && i < cap.start + cap.count;
+    const z = (pos.getZ(i) + pos.getZ(i + 1) + pos.getZ(i + 2)) / 3;
+    tri[!inCap ? 's' : z > 0 ? 'f' : 'b'].push(i);
+  }
+  const P2 = [], N2 = [], U2 = [], ng = new THREE.BufferGeometry();
+  let start = 0;
+  ['f', 'b', 's'].forEach((k, mi) => {
+    for (const i of tri[k]) for (let j = i; j < i + 3; j++) {
+      const x = pos.getX(j), y = pos.getY(j);
+      P2.push(x, y, pos.getZ(j)); N2.push(nor.getX(j), nor.getY(j), nor.getZ(j));
+      const u = x / w + 0.5, v = y / h + 0.5;
+      U2.push(k === 'b' ? 1 - u : u, v);
+    }
+    ng.addGroup(start, tri[k].length * 3, mi); start += tri[k].length * 3;
+  });
+  ng.setAttribute('position', new THREE.Float32BufferAttribute(P2, 3));
+  ng.setAttribute('normal', new THREE.Float32BufferAttribute(N2, 3));
+  ng.setAttribute('uv', new THREE.Float32BufferAttribute(U2, 2));
+  g.dispose(); return ng;
+}
+function faceMat(name, i) {
+  const m = new THREE.MeshStandardMaterial({ map: label(name, i === 1), roughness: 0.7 });
+  const src = PHOTOS[name]?.[i] ?? (i === 1 ? PHOTOS[name]?.[0] : null);   // 裏の写真がなければ表を使う
+  // tex/ の写真は、切り抜いた形の外をふちの色で埋めてある（立体の面に貼るので透明にしない）
+  if (src) loader.load(src.replace('photos/', 'tex/'), t => { t.colorSpace = THREE.SRGBColorSpace; m.map = t; m.needsUpdate = true; });
+  return m;
+}
+const FACE = { n: Math.PI, s: 0, w: -Math.PI / 2, e: Math.PI / 2 };
+const items = [];
+const hiddenMat = new THREE.MeshBasicMaterial({ visible: false });
+const edgeMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.8 }), basketMat = M('#fff', { map: WEAVE, roughness: 0.85 }), rimMat = M('#3a281b', { roughness: 0.8 });
+// ================= 写真のない商品の簡易3D =================
+// 名前から種類を見分けて、球・円柱・箱の組み合わせで形を作る（大きさは実物に近いおおよそ）。
+// 生野菜は野菜そのものの形、パック商品は「白いトレー＋中身の色＋フィルム＋名前の札」、袋は名前の札付きの平たい袋
+const mm = (c, o = {}) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.6, ...o });
+const FILM = () => mm('#ffffff', { transparent: true, opacity: 0.25, roughness: 0.1, metalness: 0.1, depthWrite: false });
+function nameTag(name, w = 0.11, h = 0.05) {   // 商品の上に貼る小さな名前の札（シール）
+  const c = document.createElement('canvas'); c.width = 256; c.height = 112; const g = c.getContext('2d');
+  g.fillStyle = '#fffdf6'; g.fillRect(0, 0, 256, 112); g.fillStyle = '#7aa35a'; g.fillRect(0, 0, 256, 18);
+  g.fillStyle = '#1d2329'; g.font = '600 38px "Hiragino Sans",sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(name, 128, 66, 240);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  return new THREE.Mesh(new THREE.PlaneGeometry(w, h), mm('#fff', { map: t, roughness: 0.7 }));
+}
+const sph = (r, mat, x, y, z, sx = 1, sy = 1, sz = 1) => { const m = new THREE.Mesh(new THREE.SphereGeometry(r, 20, 14), mat); m.position.set(x, y, z); m.scale.set(sx, sy, sz); return m; };
+const cyl = (r0, r1, l, mat, x, y, z, rx = 0, rz = 0) => { const m = new THREE.Mesh(new THREE.CylinderGeometry(r0, r1, l, 16), mat); m.position.set(x, y, z); m.rotation.set(rx, 0, rz); return m; };
+const bx = (w, h, d, mat, x, y, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(x, y, z); return m; };
+const leaves = (mat, x, y, z, n = 5, len = 0.16) => { const g = new THREE.Group(); for (let i = 0; i < n; i++) { const l = new THREE.Mesh(new THREE.ConeGeometry(0.02, len, 6), mat); l.position.set(x, y + len / 2, z); l.rotation.set(rnd(-0.5, 0.5), 0, rnd(-0.5, 0.5)); g.add(l); } return g; };
+// 名前 → 形
+const KINDS = [
+  [/大根カット|カット.*大根/, 'daikonCut'], [/大根|辛味大根/, 'daikon'], [/かぶ/, 'kabu'],
+  [/玉ねぎ|オニオン/, 'onion'], [/白菜|はくさい/, 'hakusai'], [/キャベツ(?!の芽)/, 'cabbage'],
+  [/ブロッコリー(?!スプ|スー)/, 'broccoli'], [/カリフラワー/, 'cauli'], [/レタス|リーフ/, 'lettuce'],
+  [/かぼちゃ/, 'kabocha'], [/冬瓜/, 'togan'], [/にがうり|きゅうり|ズッキーニ/, 'cucumber'],
+  [/人参/, 'carrot'], [/ごぼう|牛蒡/, 'gobo'], [/れんこん|蓮根|レンコン/, 'renkon'],
+  [/芋|いも|イモ|じゃが|男爵|メークイン|キタアカリ|北海こがね|なると金時|紅優甘|シルク|里芋|さといも/, 'potato'],
+  [/トマト|アメーラ|アンジェレ|スイートベル|スウィーテル/, 'tomatoPack'], [/パプリカ/, 'paprika'],
+  [/なす/, 'nasu'], [/ねぎ|ネギ|葱|わけぎ/, 'negi'], [/にんにく|ニンニク(?!の芽)/, 'garlic'],
+  [/生姜|しょうが|わさび/, 'ginger'], [/レモン|ゆず|すだち|ライム/, 'citrus'], [/アボカド/, 'avocado'],
+  [/スイートコーン/, 'corn'], [/菜の花|小松菜|水菜|しろな|みぶな|みつば|せり|ツルムラサキ|ほうれん草|春菊|にら|セロリ|豆苗|ルッコラ/, 'leafy'],
+  [/椎茸|しいたけ|マッシュルーム|えのき|ぶな|ブナ|なめこ|まいたけ|エリンギ|ひらたけ|きのこ|きくらげ|なめ茸/, 'mushroom'],
+  [/アスパラ|いんげん|きぬさや|スナップ|ししとう|ピーマン|オクラ|ニンニクの芽/, 'greenPack'],
+  [/水煮|筍|ぜんまい|わらび|山菜|ふき|ナムル|つゆ|たれ|カレー|ミネストローネ|筑前煮|うま煮|けんちん|きんぴら|うまなべ|素/, 'pouch'],
+  [/カット|ミックス|セット|炒め|サラダ|もやし|Mix|ささがき|白髪|きざみ|たっぷり|干し芋|鍋/, 'bagPack'],
+];
+const kindOf = name => (KINDS.find(([re]) => re.test(name)) || [0, 'bagPack'])[1];
+// 中身の色（パック・袋の中に見える色）
+const fillColor = name => /トマト/.test(name) ? '#d8352a' : /人参|かぼちゃ|芋/.test(name) ? '#e0893a' : /筍|水煮|大豆|ぜんまい|わらび|山菜|ふき/.test(name) ? '#cdb27a'
+  : /もやし|白|大根|ごぼう|れんこん/.test(name) ? '#efe8d6' : /キャベツ|レタス|サラダ|野菜|鍋|炒め|Mix|ねぎ|ニラ|菜/.test(name) ? '#9cc06a' : '#b9a27a';
+function buildModel(name, small) {
+  const g = new THREE.Group(), k = kindOf(name), s = small ? 1.15 : 1.35;   // 写真の板と並べて見分けられるよう、実物より少し大きめ
+  const C = c => mm(c);
+  const add = (...o) => o.forEach(x => g.add(x));
+  switch (k) {
+    case 'daikon': add(cyl(0.035, 0.025, 0.36, C('#f4f1e8'), 0, 0.035, 0, 0, Math.PI / 2), leaves(C('#5f9a3c'), -0.2, 0.03, 0, 6, 0.14)); g.children[1].rotation.z = Math.PI / 2.6; break;
+    case 'daikonCut': add(cyl(0.04, 0.04, 0.14, C('#f4f1e8'), 0, 0.04, 0, 0, Math.PI / 2), cyl(0.042, 0.042, 0.145, FILM(), 0, 0.04, 0, 0, Math.PI / 2)); break;
+    case 'kabu': add(sph(0.05, C('#f4f1ea'), 0, 0.05, 0), leaves(C('#5f9a3c'), 0, 0.09, 0, 6, 0.14)); break;
+    case 'onion': { const m = C(/レッド/.test(name) ? '#7a2b4a' : '#b9773a'); const n = /3p|大袋|袋/.test(name) ? 3 : 1;
+      for (let i = 0; i < n; i++) add(sph(0.04, m, (i - (n - 1) / 2) * 0.075, 0.04, rnd(-0.01, 0.01), 1, 0.9, 1)); if (n > 1) add(bx(0.24, 0.09, 0.1, FILM(), 0, 0.045, 0)); break; }
+    case 'hakusai': { const cut = /1\/[246]/.test(name); add(sph(0.07, C('#dfe8c4'), 0, 0.07, 0, 1, 1, 2.2)); if (cut) { g.children[0].scale.x = 0.5; add(cyl(0.072, 0.072, 0.005, C('#f3f1df'), 0.035, 0.07, 0, 0, Math.PI / 2)); } break; }
+    case 'cabbage': { const red = /レッド/.test(name), m = C(red ? '#6c3d6e' : '#9cc46a'); const cut = /1\/[24]/.test(name);
+      add(sph(0.075, m, 0, 0.075, 0, 1, 0.9, 1)); if (cut) { g.children[0].scale.x = 0.5; add(cyl(0.074, 0.074, 0.005, C(red ? '#c79ac2' : '#eef2cf'), 0.037, 0.07, 0, 0, Math.PI / 2)); } add(sph(0.08, FILM(), 0, 0.075, 0)); break; }
+    case 'broccoli': { const m = C('#3f6b2a'); add(cyl(0.015, 0.02, 0.08, C('#8fb86a'), 0, 0.04, 0)); for (let i = 0; i < 7; i++) add(sph(0.03, m, rnd(-0.04, 0.04), 0.09 + rnd(0, 0.02), rnd(-0.04, 0.04))); break; }
+    case 'cauli': add(sph(0.07, C('#f1ead6'), 0, 0.07, 0, 1, 0.8, 1), leaves(C('#5f9a3c'), 0, 0.02, 0, 6, 0.1)); break;
+    case 'lettuce': { const m = C(/サニー|レッド/.test(name) ? '#8a5a3a' : '#a8cf6a'); add(sph(0.075, m, 0, 0.07, 0, 1, 0.85, 1), sph(0.06, C('#c8e08a'), 0, 0.09, 0), sph(0.08, FILM(), 0, 0.07, 0)); break; }
+    case 'kabocha': { if (/ブロック|スライス/.test(name)) { add(bx(0.12, 0.05, 0.08, C('#e8962d'), 0, 0.025, 0), bx(0.12, 0.012, 0.08, C('#2f4a2a'), 0, 0.055, 0)); }
+      else add(sph(0.08, C('#2f4a2a'), 0, 0.06, 0, 1, 0.75, 1)); break; }
+    case 'togan': add(sph(0.09, C('#4a6b45'), 0, 0.07, 0, 1.6, 0.8, 1)); break;
+    case 'cucumber': { const m = C(/ズッキーニ/.test(name) ? '#3e6a2c' : /にがうり/.test(name) ? '#7fae4a' : '#2f5a26'); for (let i = 0; i < 3; i++) add(cyl(0.017, 0.017, 0.22, m, 0, 0.018, (i - 1) * 0.036, 0, Math.PI / 2)); add(bx(0.24, 0.045, 0.12, FILM(), 0, 0.022, 0)); break; }
+    case 'carrot': { const m = C(/金時/.test(name) ? '#c8302a' : '#e9762a'); const n = /1P/.test(name) ? 1 : 3; for (let i = 0; i < n; i++) { const c = new THREE.Mesh(new THREE.ConeGeometry(0.022, 0.18, 12), m); c.rotation.z = Math.PI / 2; c.position.set(0, 0.022, (i - (n - 1) / 2) * 0.045); g.add(c); } add(bx(0.21, 0.05, 0.05 * n + 0.03, FILM(), 0, 0.025, 0)); break; }
+    case 'gobo': for (let i = 0; i < 3; i++) add(cyl(0.008, 0.006, 0.34, C(/洗/.test(name) ? '#b89870' : '#6a4c32'), 0, 0.01, (i - 1) * 0.018, 0, Math.PI / 2)); add(bx(0.35, 0.025, 0.07, FILM(), 0, 0.012, 0)); break;
+    case 'renkon': for (let i = 0; i < 2; i++) add(cyl(0.035, 0.035, 0.12, C('#d9bf94'), 0, 0.035, (i - 0.5) * 0.075, 0, Math.PI / 2)); break;
+    case 'potato': { const m = C(/金時|紅|シルク|さつま|なると/.test(name) ? '#8a2f45' : /里芋|さといも/.test(name) ? '#6b5440' : /長芋|大和/.test(name) ? '#c9b38f' : '#c9a46a');
+      if (/長芋|大和/.test(name)) add(cyl(0.035, 0.035, 0.24, m, 0, 0.035, 0, 0, Math.PI / 2));
+      else { for (let i = 0; i < 5; i++) add(sph(0.035, m, rnd(-0.07, 0.07), 0.033, rnd(-0.04, 0.04), 1.3, 0.9, 1)); if (!/バラ/.test(name)) add(bx(0.22, 0.08, 0.14, FILM(), 0, 0.04, 0)); } break; }
+    case 'tomatoPack': { add(bx(0.2, 0.03, 0.12, C('#f4f2ee'), 0, 0.015, 0)); const mini = /ミニ|ルビンズ|アンジェレ|スイート|スウィーテル|送付|カラフル/.test(name), r = mini ? 0.016 : 0.035;
+      const cols = /イエロー|カラフル/.test(name) ? ['#e8c22a', '#e2762a', '#d8352a', '#7fae3a'] : ['#d8352a', '#c72c22'];
+      const nx = mini ? 5 : 3, nz = mini ? 3 : 1; for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) add(sph(r, C(cols[(i + j) % cols.length]), (i - (nx - 1) / 2) * (r * 2.2), 0.03 + r, (j - (nz - 1) / 2) * (r * 2.2)));
+      add(bx(0.2, 0.03 + r * 2, 0.12, FILM(), 0, (0.03 + r * 2) / 2, 0)); break; }
+    case 'paprika': add(sph(0.045, C(/黄/.test(name) ? '#efc21f' : '#d23a2a'), 0, 0.045, 0, 1, 1.05, 1)); break;
+    case 'nasu': { const n = /1P/.test(name) ? 1 : 3; for (let i = 0; i < n; i++) add(sph(0.03, C('#3a2140'), 0, 0.03, (i - (n - 1) / 2) * 0.065, /長/.test(name) ? 4 : /米/.test(name) ? 2 : 2.6, 1, 1)); break; }
+    case 'negi': for (let i = 0; i < 3; i++) { add(cyl(0.012, 0.012, 0.22, C('#f2f2e6'), -0.06, 0.012, (i - 1) * 0.026, 0, Math.PI / 2), cyl(0.01, 0.006, 0.16, C('#4f8a30'), 0.13, 0.012, (i - 1) * 0.026, 0, Math.PI / 2)); } break;
+    case 'garlic': for (let i = 0; i < (/少量|M1P/.test(name) ? 1 : 3); i++) add(sph(0.03, C('#f2ece0'), (i - 1) * 0.06, 0.03, 0, 1, 0.9, 1)); break;
+    case 'ginger': for (let i = 0; i < 3; i++) add(sph(0.025, C(/わさび/.test(name) ? '#6f8a3a' : '#cfae72'), (i - 1) * 0.04, 0.02, rnd(-0.01, 0.01), 1.4, 0.7, 1)); add(bx(0.16, 0.05, 0.08, FILM(), 0, 0.025, 0)); break;
+    case 'citrus': { const col = /ライム|すだち/.test(name) ? '#6c9e2e' : /ゆず/.test(name) ? '#e6c43a' : '#f2d22c'; const n = /1p/.test(name) ? 1 : /2p/.test(name) ? 2 : 4;
+      for (let i = 0; i < n; i++) add(sph(/すだち/.test(name) ? 0.02 : 0.032, C(col), (i - (n - 1) / 2) * 0.07, 0.032, 0, 1.15, 1, 1)); break; }
+    case 'avocado': add(sph(0.04, C('#2f3a1e'), 0, 0.04, 0, 1, 1.3, 1)); break;
+    case 'corn': add(cyl(0.03, 0.025, 0.2, C('#e8c43a'), 0, 0.03, 0, 0, Math.PI / 2), cyl(0.032, 0.02, 0.24, C('#7da04a'), 0, 0.03, 0.02, 0, Math.PI / 2)); break;
+    case 'leafy': add(cyl(0.012, 0.03, 0.12, C('#e7efd2'), -0.11, 0.03, 0, 0, Math.PI / 2), sph(0.05, C('#3f7a2c'), 0.06, 0.035, 0, 2.6, 0.6, 1), bx(0.32, 0.07, 0.11, FILM(), 0, 0.035, 0)); break;
+    case 'mushroom': { add(bx(0.16, 0.03, 0.11, C('#2a2624'), 0, 0.015, 0)); const cap = C(/マッシュルーム|えのき|ぶな|ブナ|エリンギ|ひらたけ/.test(name) ? '#e8dcc4' : '#6a4a32');
+      for (let i = 0; i < 4; i++) add(sph(0.025, cap, (i % 2 - 0.5) * 0.06, 0.05, (Math.floor(i / 2) - 0.5) * 0.045, 1, 0.55, 1)); add(bx(0.16, 0.07, 0.11, FILM(), 0, 0.035, 0)); break; }
+    case 'greenPack': { const col = /ピーマン/.test(name) && /赤/.test(name) ? '#c8302a' : /アスパラ/.test(name) ? '#7fa64a' : '#4f8a30';
+      for (let i = 0; i < 5; i++) add(cyl(0.008, 0.008, 0.14, C(col), 0, 0.012, (i - 2) * 0.018, 0, Math.PI / 2)); add(bx(0.16, 0.035, 0.11, FILM(), 0, 0.017, 0)); break; }
+    case 'pouch': { add(bx(0.14, 0.2, 0.03, C(fillColor(name)), 0, 0.1, 0)); add(bx(0.145, 0.205, 0.034, FILM(), 0, 0.1, 0)); const t = nameTag(name, 0.12, 0.055); t.position.set(0, 0.14, 0.018); g.add(t); break; }
+    default: { // bagPack：平たい袋。中身の色が透けて見え、前に名前の札
+      add(bx(0.2, 0.04, 0.15, C(fillColor(name)), 0, 0.02, 0), bx(0.21, 0.045, 0.16, FILM(), 0, 0.023, 0));
+      const t = nameTag(name); t.rotation.x = -Math.PI / 2; t.position.set(0, 0.047, 0.02); g.add(t); }
+  }
+  g.scale.setScalar(s);
+  g.traverse(o => { if (o.isMesh) { o.castShadow = true; } });
+  return g;
+}
+// ================= 商品を並べる =================
+// 売り場図の位置から「どの段に置くか」を決め、同じ段の商品を等間隔の区画に割り付ける。
+// 区画の中は実際の売り場のように同じ商品で埋める：横に何個か（フェイス）、奥へ何列か、背の低い物は2段に積む。
+// 丸カゴは山盛り。同じ商品はまとめて描く（InstancedMesh）ので、数が増えてもスマホで動く
+const SPECS = [];
+function addItem(name, pos, ry, where, small, zone, ground, opt = {}) {
+  SPECS.push({ name, plan: pos.clone(), pos: pos.clone(), ry, where, small, zone, ground: ground.clone(), depth: opt.depth ?? 0.3, basket: !!opt.basket, span: opt.span, card: opt.card ?? 'rail', full: !!opt.full });
+}
+for (const [name, crop, x, y, f, opt] of ISLAND_ITEMS) {
+  const [px, pz] = W(at(crop, x, y));
+  if (f === 'b') {  // 丸カゴ
+    const r = 0.33;
+    const g = new THREE.Mesh(new THREE.CylinderGeometry(r, r * 0.8, 0.55, 28, 1, true), basketMat);
+    g.material.side = THREE.DoubleSide; g.position.set(px, 0.275, pz); g.castShadow = true; scene.add(g);
+    const bottom = new THREE.Mesh(new THREE.CircleGeometry(r * 0.8, 28), basketMat); bottom.rotation.x = -Math.PI / 2; bottom.position.set(px, 0.42, pz); scene.add(bottom);   // 上げ底（カゴの中は商品が上の方まで積まれている）
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(r, 0.025, 8, 32), rimMat); rim.rotation.x = Math.PI / 2; rim.position.set(px, 0.55, pz); scene.add(rim);
+    addItem(name, new THREE.Vector3(px, 0.425, pz), 0, '丸カゴ', false, crop, new THREE.Vector3(px, 0.56, pz), { basket: true });
+  } else if (px > TB.tx0 && px < TB.tx1 && pz > TB.tz0 && pz < TB.tz1) {   // トマトの台：柱を囲むひな壇
+    const sp = tomatoSpot(px, pz);
+    addItem(name, sp.pos, FACE[sp.face], `トマトの柱のひな壇 ${sp.t + 1}段目（下から）`, true, crop, new THREE.Vector3(sp.pos.x, sp.pos.y - 0.01, sp.pos.z), { depth: 0.2, card: 'stand' });
+  } else {
+    const nf = nearFrame(px, pz), where = { n: '島・奥向き', s: '島・手前向き', w: '島・左向き', e: '島・右向き' }[f];
+    // 上の段にするのは、仕切りと向かい合う向き（仕切りに背を向けて並ぶ）商品だけ。仕切りと平行な向きの商品は下の段のまま
+    const across = nf && Math.abs(nf.n[0] * Math.sin(FACE[f]) + nf.n[1] * Math.cos(FACE[f])) > 0.7;
+    if (nf && nf.d < 0.45 && across && !opt?.low) {   // 仕切りのすぐ横の商品は上の段の前寄り（手に取れる所）に置く
+      // 区画の前の端＝値札レールのすぐ内側。奥へ仕切りの板まで並べる
+      const o = nf.side * (0.03 + UP_D - 0.035), x = nf.px + nf.n[0] * o, z = nf.pz + nf.n[1] * o;
+      addItem(name, new THREE.Vector3(x, UP_H + 0.01, z), FACE[f], where + '・上の段', true, crop, new THREE.Vector3(x, UP_H + 0.005, z), { depth: UP_D - 0.07 });
+    } else addItem(name, new THREE.Vector3(px, TABLE_H + 0.012, pz), FACE[f], where + '・下の段', false, crop, new THREE.Vector3(px, TABLE_H + 0.006, pz),
+      { depth: Math.max(0.12, Math.min(0.42, (nf ? nf.d : 0.5) - 0.08)), card: 'stand', full: !!opt?.full });   // full：台の奥の端まで並べる（向かいに商品がない台）
+  }
+}
+for (const [name, si, x, y] of WALL_ITEMS) {
+  const s = WALL_STRIPS[si], tier = Math.max(0, Math.min(3, Math.floor((y - s.y0) / (s.y1 - s.y0) * 4)));
+  const z = s.z0 + (x / s.w) * s.len * SHAKU, f = tier === 3 ? 0.0 : TIER_FRONT[tier], xx = WALL_X + f + 0.035;
+  addItem(name, new THREE.Vector3(xx, TIER_H[tier] + 0.01, z), -Math.PI / 2, `壁のケース「${s.name}」${tier + 1}段目`, true, 'w' + si, new THREE.Vector3(WALL_X - 0.03, 0, z),
+    { depth: (tier === 3 ? 0.9 : 0.9 - f) - 0.08, span: [s.z0 + 0.02, s.z0 + s.len * SHAKU - 0.02] });
+}
+// 商品1個のもと（形と材質）。写真のある商品は輪郭に厚みを付けた立体、ない商品は簡易3Dを1つの形にまとめる
+const PROTO = new Map();
+function proto(name, small) {
+  const key = name + (small ? '|s' : '');
+  if (PROTO.has(key)) return PROTO.get(key);
+  let p; const ph = PHOTOS[name];
+  if (ph) {
+    const L = small ? 0.24 : 0.28, asp = ph[2] ?? 0.8, [w, h] = asp >= 1 ? [L, L / asp] : [L * asp, L];
+    const k = ph[0].match(/p\d{3}/)[0], T = thick(name);
+    const front = faceMat(name, 0), back = faceMat(name, 1), side = M(OUTLINE[k].c, { roughness: 0.75 });
+    p = { photo: true, w, h, T, d: T, parts: [{ geo: solidGeo(OUTLINE[k].o, w, h, T), mat: [front, back, side] }], faces: [front, back, side] };
+  } else {
+    const g = buildModel(name, small); g.updateMatrixWorld(true);
+    const bb = new THREE.Box3().setFromObject(g), c = bb.getCenter(new THREE.Vector3()), sz = bb.getSize(new THREE.Vector3());
+    const byMat = new Map();
+    g.traverse(o => {
+      if (!o.isMesh) return;
+      const m = o.material, kk = m.color.getHexString() + (m.transparent ? 't' : '') + (m.map ? m.map.uuid : '');
+      if (!byMat.has(kk)) byMat.set(kk, { mat: m, geos: [] });
+      const geo = o.geometry.clone().applyMatrix4(o.matrixWorld); geo.translate(-c.x, -bb.min.y, -c.z);
+      byMat.get(kk).geos.push(geo);
+    });
+    // 色だけの不透明な部分は頂点の色にして1つにまとめる（描く回数を減らす）。フィルムと文字の札は別
+    const plain = [], parts = [];
+    for (const { mat, geos } of byMat.values()) {
+      if (mat.transparent || mat.map) { parts.push({ geo: mergeGeometries(geos), mat }); continue; }
+      const col = mat.color;
+      for (const gg of geos) { const n = gg.attributes.position.count, a = new Float32Array(n * 3); for (let i = 0; i < n; i++) { a[i * 3] = col.r; a[i * 3 + 1] = col.g; a[i * 3 + 2] = col.b; } gg.setAttribute('color', new THREE.BufferAttribute(a, 3)); plain.push(gg); }
+    }
+    if (plain.length) parts.unshift({ geo: mergeGeometries(plain), mat: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6 }) });
+    p = { photo: false, w: sz.x, h: sz.y, d: sz.z, parts, faces: parts.map(q => q.mat).filter(m => m.depthWrite !== false) };
+  }
+  PROTO.set(key, p); return p;
+}
+// 棚の名札（値札の位置に、商品名とバーコード。値段は入れない）。全商品の札を1枚の絵に描いて、1回で描く
+const CARD_GEO = new THREE.PlaneGeometry(0.085, 0.0425), CARDS = [];
+function buildCards() {
+  const names = [...new Set(CARDS.map(c => c[0]))], CW = 160, CH = 80, COLS = 12, rows = Math.ceil(names.length / COLS);
+  const cv = document.createElement('canvas'); cv.width = CW * COLS; cv.height = CH * rows; const g = cv.getContext('2d');
+  names.forEach((name, i) => {
+    const x = (i % COLS) * CW, y = Math.floor(i / COLS) * CH;
+    g.fillStyle = '#fffef6'; g.fillRect(x, y, CW, CH); g.fillStyle = '#f1cf3c'; g.fillRect(x, y, CW, 15);
+    g.fillStyle = '#5a4a12'; g.font = '700 10px "Hiragino Sans",sans-serif'; g.textBaseline = 'middle'; g.fillText('青果', x + 6, y + 8);
+    g.fillStyle = '#1d2329'; g.font = '700 19px "Hiragino Sans",sans-serif'; g.fillText(name, x + 6, y + 37, CW - 12);
+    for (let bx = 8; bx < 64; bx += 2 + (bx * 7 % 3)) g.fillRect(x + bx, y + 55, bx % 5 ? 1 : 2, 17);
+    g.fillStyle = '#c9c3b5'; g.fillRect(x + 92, y + 57, 58, 13);
+  });
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  const geos = CARDS.map(([name, mw]) => {
+    const i = names.indexOf(name), u0 = (i % COLS) / COLS, v1 = 1 - Math.floor(i / COLS) / rows, du = 1 / COLS, dv = 1 / rows;
+    const geo = CARD_GEO.clone(), uv = geo.attributes.uv;
+    for (let j = 0; j < uv.count; j++) uv.setXY(j, u0 + uv.getX(j) * du, v1 - dv + uv.getY(j) * dv);
+    return geo.applyMatrix4(mw);
+  });
+  const m = new THREE.Mesh(mergeGeometries(geos), new THREE.MeshStandardMaterial({ map: t, roughness: 0.55, side: THREE.DoubleSide }));
+  m.receiveShadow = true; scene.add(m);
+}
+// 1) 同じ段・同じ向きの列ごとに、図面の位置に区画を割り付ける
+//    壁のケース：棚割り1枚の幅いっぱい。島の上の段：仕切りの長さいっぱい。
+//    島の下の段：台のその面の端から端まで、前の端をそろえて並べ、奥は仕切りまで（または台の真ん中まで）埋める
+{
+  const RECTS = ISLANDS.map(([x0, y0, x1, y1]) => { const [a, b] = W([x0, y0]), [c, d] = W([x1, y1]); return [a, b, c, d]; });
+  const corners = r => [[r[0], r[1]], [r[2], r[1]], [r[0], r[3]], [r[2], r[3]]];
+  const proj = (pts, u) => { const v = pts.map(([x, z]) => x * u.x + z * u.z); return [Math.min(...v), Math.max(...v)]; };
+  const groups = new Map();
+  for (const sp of SPECS) {
+    if (sp.basket) continue;
+    sp.t = new THREE.Vector3(Math.cos(sp.ry), 0, -Math.sin(sp.ry)); sp.n = new THREE.Vector3(Math.sin(sp.ry), 0, Math.cos(sp.ry));
+    sp.s = sp.t.dot(sp.pos); sp.dd = sp.n.dot(sp.pos);
+    let key, span = sp.span, front = null, depthCap = null;
+    if (sp.where.endsWith('下の段')) {
+      const ri = RECTS.findIndex(r => sp.pos.x > r[0] - 0.1 && sp.pos.x < r[2] + 0.1 && sp.pos.z > r[1] - 0.1 && sp.pos.z < r[3] + 0.1);
+      if (ri >= 0) {
+        const c = corners(RECTS[ri]), [tl, th] = proj(c, sp.t), [nl, nh] = proj(c, sp.n);
+        key = `L${ri}|${sp.ry.toFixed(2)}`; span = [tl + 0.06, th - 0.06]; front = nh - 0.07; depthCap = (nh - nl) / 2 - 0.08;
+      }
+    } else if (sp.where.endsWith('上の段')) {
+      let bi = 0, bd = 1e9;
+      FRAME_SEGS.forEach((f, i) => { const ux = (f.c[0] - f.a[0]) / f.len, uz = (f.c[1] - f.a[1]) / f.len, t = Math.max(0, Math.min(f.len, (sp.pos.x - f.a[0]) * ux + (sp.pos.z - f.a[1]) * uz));
+        const d = Math.hypot(sp.pos.x - f.a[0] - ux * t, sp.pos.z - f.a[1] - uz * t); if (d < bd) { bd = d; bi = i; } });
+      const f = FRAME_SEGS[bi], [tl, th] = proj([f.a, f.c], sp.t);
+      key = `U${bi}|${sp.ry.toFixed(2)}`; span = [tl + 0.04, th - 0.04];
+    }
+    key ??= `${sp.zone}|${sp.ry.toFixed(2)}|${sp.pos.y.toFixed(2)}|${Math.round(sp.dd / 0.15)}`;
+    if (!groups.has(key)) groups.set(key, { list: [], span, front, depthCap });
+    groups.get(key).list.push(sp);
+  }
+  // 商品の後ろにある仕切りまでの距離（列と同じ向きの仕切りだけ。横にある仕切りは奥行きを縮めない）
+  const behindFrame = sp => {
+    let best = 9;
+    for (const f of FRAME_SEGS) {
+      const ux = (f.c[0] - f.a[0]) / f.len, uz = (f.c[1] - f.a[1]) / f.len;
+      if (Math.abs(ux * sp.t.x + uz * sp.t.z) < 0.9) continue;
+      const along = (sp.pos.x - f.a[0]) * ux + (sp.pos.z - f.a[1]) * uz;
+      if (along < -0.05 || along > f.len + 0.05) continue;
+      const back = (sp.pos.x - f.a[0]) * sp.n.x + (sp.pos.z - f.a[1]) * sp.n.z;
+      if (back > 0) best = Math.min(best, back);
+    }
+    return best;
+  };
+  // 図面の位置のまま区画を割り付ける：隣の商品との真ん中を区画の境にする（図面で近い商品どうしは狭く、まわりが空いていれば広く）
+  // 島の下の段は図面で前後に何列も並ぶので、横（同じ列）と奥行き（前後の商品）の両方で境を決める
+  const ROW = 0.2;
+  for (const g of groups.values()) {
+    const L = g.list.sort((a, b) => a.s - b.s), n = L.length, low = g.front != null;
+    let lo, hi;
+    if (g.span) [lo, hi] = g.span;
+    else if (n > 1) { const p = (L[n - 1].s - L[0].s) / (n - 1); lo = L[0].s - p / 2; hi = L[n - 1].s + p / 2; }
+    else { lo = L[0].s - 0.2; hi = L[0].s + 0.2; }
+    for (const sp of L) sp.s = Math.max(lo + 0.05, Math.min(hi - 0.05, sp.s));
+    // 同じ列で図面の位置がほぼ同じ商品（上の段へまとめた前後の列など）は、その位置を中心に横へ並べ直す
+    {
+      const rowOf = sp => low ? L.filter(o => Math.abs(o.dd - sp.dd) < ROW) : L, done = new Set();
+      for (const sp of L) {
+        if (done.has(sp)) continue;
+        const run = rowOf(sp).filter(o => Math.abs(o.s - sp.s) < 0.12); run.forEach(o => done.add(o));
+        if (run.length < 2) continue;
+        const c = run.reduce((t, o) => t + o.s, 0) / run.length, w = 0.24;
+        run.forEach((o, j) => { o.s = Math.max(lo + 0.05, Math.min(hi - 0.05, c + (j - (run.length - 1) / 2) * w)); });
+      }
+      L.sort((a, b) => a.s - b.s);
+    }
+    for (const sp of L) {
+      const row = low ? L.filter(o => Math.abs(o.dd - sp.dd) < ROW) : L, i = row.indexOf(sp);
+      const prev = row[i - 1], next = row[i + 1];
+      // 列の端の商品は、図面の位置を中心に、反対側と同じだけ（最大 0.45 m）広げる。図面で空いている所（焼き芋機など）までは広げない
+      const hp = prev ? (sp.s - prev.s) / 2 : null, hn = next ? (next.s - sp.s) / 2 : null, open = Math.min(0.45, Math.max(0.2, hp ?? hn ?? 0.3));
+      sp.c0 = prev ? sp.s - hp : Math.max(lo, sp.s - (hn != null ? Math.min(hn, 0.45) : open));
+      sp.c1 = next ? sp.s + hn : Math.min(hi, sp.s + (hp != null ? Math.min(hp, 0.45) : open));
+      if (prev && Math.abs(prev.s - sp.s) < 1e-3) sp.c0 = sp.s;   // 図面で同じ所の商品は左右に分ける
+      if (next && Math.abs(next.s - sp.s) < 1e-3) sp.c1 = sp.s;
+    }
+    for (const sp of L) {
+      if (sp.c1 - sp.c0 < 1e-3) { sp.c0 = sp.s - 0.08; sp.c1 = sp.s + 0.08; }
+      const d = (sp.c0 + sp.c1) / 2 - sp.t.dot(sp.pos); sp.pos.addScaledVector(sp.t, d); sp.ground.addScaledVector(sp.t, d); sp.P = sp.c1 - sp.c0;
+    }
+    if (!low) continue;
+    // 下の段：前の端は、前に商品があればその商品との真ん中、なければ台の前の端。奥は後ろの商品との真ん中、なければ仕切り（または台の真ん中）まで
+    for (const sp of L) {
+      const ov = o => Math.min(o.c1, sp.c1) - Math.max(o.c0, sp.c0) > 0.3 * Math.min(o.c1 - o.c0, sp.c1 - sp.c0);
+      const fr = L.filter(o => o !== sp && ov(o) && o.dd > sp.dd + ROW).sort((a, b) => a.dd - b.dd)[0];
+      const bk = L.filter(o => o !== sp && ov(o) && o.dd < sp.dd - ROW).sort((a, b) => b.dd - a.dd)[0];
+      const f1 = fr ? (sp.dd + fr.dd) / 2 - 0.02 : g.front;
+      const m = f1 - sp.n.dot(sp.pos); sp.pos.addScaledVector(sp.n, m); sp.ground.addScaledVector(sp.n, m);
+      const toFrame = behindFrame(sp) - 0.06;
+      const lim = Math.min(sp.full ? 1.0 : 0.75, toFrame, sp.full ? 9 : g.depthCap);
+      sp.depth = Math.max(0.12, bk ? Math.min(lim, f1 - (sp.dd + bk.dd) / 2 - 0.02) : lim);
+    }
+  }
+  // 図面の位置からのずれ（確かめ用）
+  window.__drift = SPECS.filter(sp => !sp.basket).map(sp => [sp.name, Math.hypot(sp.pos.x - sp.plan.x, sp.pos.z - sp.plan.z)]);
+}
+// 2) 区画を同じ商品で埋める
+{
+  const GAPF = 0.008, TILT = -0.08, q = new THREE.Quaternion(), e = new THREE.Euler(), v = new THREE.Vector3(), sc = new THREE.Vector3();
+  for (const sp of SPECS) {
+    const p = proto(sp.name, sp.small), cont = new THREE.Group();
+    cont.position.copy(sp.pos); cont.rotation.y = sp.ry; scene.add(cont);
+    const mats = [];   // [x, y, z, 向き, 傾き, 大きさ]
+    let k, front, hw;
+    if (sp.basket) {   // 丸カゴ：真ん中を高く山盛り
+      k = 0.78; hw = 0.3; front = new THREE.Vector3(0, 0.14, 0);
+      for (let i = 0; i < 11; i++) {
+        const a = i * 2.4, r = i === 0 ? 0 : i < 7 ? rnd(0.1, 0.19) : rnd(0.03, 0.1), layer = i < 7 ? 0 : 1;
+        mats.push([Math.cos(a) * r, layer * 0.045, Math.sin(a) * r, rnd(0, Math.PI * 2), p.photo ? rnd(-1.35, -1.0) : rnd(-0.3, 0.3), k]);
+      }
+    } else {
+      const avail = sp.P - 0.025;
+      k = Math.max(0.45, Math.min(1, avail / p.w));
+      const uw = p.w * k + GAPF, nf = Math.max(1, Math.min(4, Math.floor((avail + GAPF) / uw)));
+      const dStep = p.photo ? p.T * k + 0.012 + p.h * k * Math.sin(-TILT) : p.d * k + 0.012;
+      const nr = Math.max(1, Math.min(p.photo ? 9 : 6, Math.floor(sp.depth / dStep)));
+      const nl = !p.photo && p.h * k < 0.09 ? 2 : 1;
+      for (let l = 0; l < nl; l++) for (let r = 0; r < nr; r++) for (let j = 0; j < nf; j++)
+        mats.push([(j - (nf - 1) / 2) * uw, l * (p.h * k + 0.003), -(r + 0.5) * dStep, 0, TILT, k]);
+      front = new THREE.Vector3(0, p.h * k / 2, -dStep / 2); hw = sp.P / 2;
+    }
+    const faces = [...p.faces];
+    for (const part of p.parts) {
+      const im = new THREE.InstancedMesh(part.geo, part.mat, mats.length);
+      mats.forEach(([x, y, z, yaw, tl, kk], i) => {
+        if (p.photo) { v.set(x, y + (p.h * kk / 2) * Math.cos(tl) + (p.T * kk / 2) * Math.abs(Math.sin(tl)), z); e.set(tl, yaw, 0, 'YXZ'); }
+        else { v.set(x, y, z); e.set(0, yaw, 0); }
+        q.setFromEuler(e); sc.setScalar(kk); im.setMatrixAt(i, new THREE.Matrix4().compose(v, q, sc));
+      });
+      im.receiveShadow = true; im.computeBoundingSphere(); cont.add(im);
+    }
+    // 名札（全部まとめて1枚の絵から切り出す）
+    const card = new THREE.Object3D();
+    if (sp.basket) { card.position.set(0, 0.25, 0.2); card.scale.setScalar(1.6); }
+    else if (sp.card === 'rail') card.position.set(0, -0.018, 0.053);
+    else { card.position.set(0, 0.026, 0.03); card.rotation.x = -0.35; }
+    cont.add(card); cont.updateMatrixWorld(true); CARDS.push([sp.name, card.matrixWorld.clone()]); cont.remove(card);
+    const pos = cont.localToWorld(front.clone());
+    const chara = CHARA.includes(sp.name) || sp.name in MEASURED;
+    const it = { name: sp.name, where: sp.where, pos, chara, count: mats.length, r0: chara ? (MEASURED[sp.name] ?? CHAR_DATA[sp.name]?.reach ?? GUESS) : 0, kari: !(sp.name in MEASURED), est: !(sp.name in MEASURED) && !!CHAR_DATA[sp.name], zone: sp.zone, ground: sp.ground, mesh: cont, faces, base: sp.pos.y, ry: sp.ry, hw };
+    cont.traverse(o => { o.userData.it = it; }); items.push(it);
+  }
+}
+buildCards();
+const charas = items.filter(i => i.chara);
+// コーナー（同じジャンルの商品が集まるゾーン）。島は売り場図の3つの島、壁は棚割り4枚
+const ZONES = [
+  { id: 'top', name: 'ごぼう・芋の島', wall: false }, { id: 'mid', name: '根菜・ねぎ・きのこの島', wall: false }, { id: 'bot', name: '葉物・果菜・トマトの島', wall: false },
+  ...WALL_STRIPS.map((s, i) => ({ id: 'w' + i, name: s.name, wall: true })),
+];
+for (const z of ZONES) { z.items = items.filter(i => i.zone === z.id); z.charas = z.items.filter(i => i.chara); }
+// ================= 売り場の細部 =================
+{
+  const hang = (w, h, draw, x, y, z, ry) => {   // 天井から2本のワイヤーで吊る両面の看板（客視点だけ）
+    const t = tex(512, Math.round(512 * h / w), draw); t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+    const g = new THREE.Group(); g.position.set(x, y, z); g.rotation.y = ry; ceiling.add(g);
+    const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.012), [matBlack, matBlack, matBlack, matBlack, M('#fff', { map: t, roughness: 0.7 }), M('#fff', { map: t, roughness: 0.7 })]); g.add(b);
+    for (const sx of [-1, 1]) { const wire = new THREE.Mesh(new THREE.CylinderGeometry(0.002, 0.002, STORE.h - y, 4), matBlack); wire.position.set(sx * w * 0.4, (STORE.h - y) / 2, 0); g.add(wire); }
+  };
+  // 島の上の吊り看板（黒地に白の売場名、上に緑の線）
+  for (const z of ZONES.filter(z => !z.wall)) {
+    const c = z.items.reduce((a, i) => a.add(i.mesh.position), new THREE.Vector3()).multiplyScalar(1 / z.items.length);
+    hang(1.5, 0.38, (g, w, h) => {
+      g.fillStyle = '#161616'; g.fillRect(0, 0, w, h); g.fillStyle = '#7aa35a'; g.fillRect(0, 0, w, 10);
+      g.fillStyle = '#fff'; g.font = '800 64px "Hiragino Sans",sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(z.name, w / 2, h / 2 + 6, w - 40);
+    }, c.x, 2.55, c.z, 0);
+  }
+  // 壁のケース：一番下の台の前の吸い込み口（黒い格子）と、庇の下のナイトカバーの箱
+  const total = WALL_STRIPS.reduce((a, w) => a + w.len, 0) * SHAKU, zc = WALL_Z0 + total / 2;
+  const GRILLE = tex(256, 64, (g, w, h) => { g.fillStyle = '#121314'; g.fillRect(0, 0, w, h); g.fillStyle = '#2c2e31'; for (let x = 4; x < w; x += 8) g.fillRect(x, 6, 4, h - 12); });
+  GRILLE.repeat.set(total / 0.3, 1);
+  const gr = new THREE.Mesh(new THREE.PlaneGeometry(total, 0.2), M('#fff', { map: GRILLE, roughness: 0.6, metalness: 0.3 }));
+  gr.rotation.y = -Math.PI / 2; gr.position.set(WALL_X - 0.008, 0.16, zc); scene.add(gr);
+  box(0.06, 0.07, total, M('#cfd2d4', { metalness: 0.6, roughness: 0.35 }), WALL_X + 0.03, 2.145, zc).castShadow = false;
+  // ポリ袋のロール台（島の左右の端に1台ずつ）
+  const roll = M('#f2f4f3', { transparent: true, opacity: 0.85, roughness: 0.3 });
+  for (const [x0, y0, x1, y1] of [ISLANDS[0], ISLANDS[1], ISLANDS[4]]) {
+    const [a, b] = W([x0, y0]), [c, d] = W([x1, y1]), zc2 = (b + d) / 2;
+    for (const x of [a - 0.38, c + 0.38]) {
+      if (x > W([1100, 0])[0]) continue;   // トマトの台・通路側には置かない
+      box(0.04, 1.05, 0.04, matBlack, x, 0.525, zc2);
+      box(0.3, 0.02, 0.3, matBlack, x, 0.01, zc2);
+      const r = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.28, 16), roll); r.rotation.x = Math.PI / 2; r.position.set(x, 1.0, zc2 + 0.0); r.castShadow = true; scene.add(r);
+      box(0.32, 0.015, 0.02, matBlack, x, 0.93, zc2);
+    }
+  }
+  // 通路の奥：買い物カゴの重ね置き（赤）とカート
+  const AX = (W([1100, 0])[0] + WALL_X) / 2 + 0.3, EZ = WALL_Z0 - 1.0;   // 通路の奥（ケースの始まりの先）
+  const red = M('#b3261e', { roughness: 0.55 });
+  const basketGeo = (() => { const g = new THREE.CylinderGeometry(0.27, 0.22, 0.24, 4, 1, true); g.rotateY(Math.PI / 4); g.scale(1, 1, 0.72); return g; })();
+  for (let i = 0; i < 9; i++) {
+    const m = new THREE.Mesh(basketGeo, red); m.material.side = THREE.DoubleSide; m.position.set(AX - 0.75, 0.14 + i * 0.045, EZ); m.castShadow = true; scene.add(m);
+  }
+  box(0.55, 0.04, 0.42, matBlack, AX - 0.75, 0.02, EZ);
+  const steel = M('#b9bdc0', { metalness: 0.75, roughness: 0.3 });
+  for (const [dx, dz] of [[0.55, 0], [0.55, 0.32]]) {   // カート（金網のかごを細い枠で表す）
+    const g = new THREE.Group(); g.position.set(AX + dx, 0, EZ + dz); scene.add(g);
+    const fr = (w, h, dd, x, y, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, dd), steel); m.position.set(x, y, z); m.castShadow = true; g.add(m); };
+    fr(0.5, 0.012, 0.012, 0, 0.62, 0.42); fr(0.5, 0.012, 0.012, 0, 0.62, -0.42); fr(0.012, 0.012, 0.84, 0.25, 0.62, 0); fr(0.012, 0.012, 0.84, -0.25, 0.62, 0);
+    fr(0.5, 0.012, 0.012, 0, 0.92, 0.42); fr(0.5, 0.012, 0.012, 0, 0.92, -0.42); fr(0.012, 0.012, 0.84, 0.25, 0.92, 0); fr(0.012, 0.012, 0.84, -0.25, 0.92, 0);
+    fr(0.5, 0.025, 0.025, 0, 1.0, 0.5); fr(0.02, 0.38, 0.02, 0.24, 0.81, 0.48); fr(0.02, 0.38, 0.02, -0.24, 0.81, 0.48);
+    fr(0.4, 0.012, 0.75, 0, 0.18, 0); fr(0.02, 0.6, 0.02, 0.2, 0.42, 0.4); fr(0.02, 0.6, 0.02, -0.2, 0.42, 0.4);
+    const h = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.03, 0.03), red); h.position.set(0, 1.0, 0.52); g.add(h);   // 赤い持ち手
+    for (const [wx, wz] of [[0.18, 0.35], [-0.18, 0.35], [0.18, -0.35], [-0.18, -0.35]]) { const w = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.025, 12), matBlack); w.rotation.z = Math.PI / 2; w.position.set(wx, 0.04, wz); g.add(w); }
+  }
+}
+let zone = null;            // null＝売り場全体
+let zoneScale = 0.35;       // コーナー内の小規模シグナルの倍率
+
+// ================= キャラクターシグナル（視点ごとに形を1つだけ） =================
+// 店内マップ　　：床に塗りの円（動かない）＝売り場全体のどこで奪い合いが起きているか
+// 客視点　　　　：コーナーと同じ半球（売り場全体の大きさ）
+// コーナーに寄る：パッケージから通路側へ広がる半透明の半球。開いた瞬間に1回だけ広がる＝誰と誰が奪い合うか
+const CS_COL = '#c9452c', CS_DARK = '#a8331d';
+let overlay = false;    // 店内マップでは棚や台に隠れないよう、円を一番上に描く
+const flat = g => { g.rotateX(-Math.PI / 2); return g; };
+const discGeo = flat(new THREE.CircleGeometry(1, 72)), edgeGeo = flat(new THREE.RingGeometry(0.975, 1, 96));
+const basic = (color, opacity, extra) => new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, depthTest: !overlay, side: THREE.DoubleSide, ...extra });
+// 半球：縁ほど濃く見える（シャボン玉のような）膜
+const domeGeo = new THREE.SphereGeometry(1, 48, 24, 0, Math.PI);   // +z 側の半分
+// thin＝客視点用：面はほとんど透明にして、縁（輪郭）だけ見せる。壁のケースに何十個も重なっても商品が見えるように
+const domeMat = (op, thin) => new THREE.ShaderMaterial({
+  uniforms: { col: { value: new THREE.Color(CS_COL) }, op: { value: op }, base: { value: thin ? 0.015 : 0.12 }, k: { value: thin ? 5.0 : 2.2 }, amp: { value: thin ? 0.9 : 0.75 } },
+  vertexShader: 'varying vec3 vN; varying vec3 vV; void main(){ vec4 mv = modelViewMatrix * vec4(position,1.); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }',
+  fragmentShader: 'uniform vec3 col; uniform float op; uniform float base; uniform float k; uniform float amp; varying vec3 vN; varying vec3 vV; void main(){ float f = 1. - abs(dot(normalize(vN), normalize(vV))); gl_FragColor = vec4(col, op * (base + amp * pow(f, k))); }',
+  transparent: true, depthWrite: false, side: THREE.DoubleSide,
+});
+// 光の柱：下が濃く、上へ消えていく
+const beamGeo = new THREE.CylinderGeometry(0.012, 0.012, 1, 8, 1, true); beamGeo.translate(0, 0.5, 0);
+const beamMat = op => new THREE.ShaderMaterial({
+  uniforms: { col: { value: new THREE.Color(CS_COL) }, op: { value: op } },
+  vertexShader: 'varying float vY; void main(){ vY = position.y; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }',
+  fragmentShader: 'uniform vec3 col; uniform float op; varying float vY; void main(){ gl_FragColor = vec4(col, op * (1. - vY) * 0.9); }',
+  transparent: true, depthWrite: false,
+});
+// パッケージの後ろの光（ぼかした丸）
+const GLOW = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d');
+  const r = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  r.addColorStop(0, 'rgba(255,120,80,1)'); r.addColorStop(0.35, 'rgba(225,80,50,.7)'); r.addColorStop(1, 'rgba(201,69,44,0)');
+  g.fillStyle = r; g.fillRect(0, 0, 128, 128); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+})();
+const BEAM_TOP = 2.35;   // 柱の上端（壁のケースの上に出る高さ）
+const sphereGroup = new THREE.Group(); scene.add(sphereGroup);
+let scale = 1, popStart = 0;
+const POP = 650;          // 半球が広がる時間（ms）
+const active = () => zone ? zone.charas : charas;
+const mode = () => zone ? 'dome' : view === 'vMap' ? 'map' : 'eye';
+// 商品の向き（表の面が向いている方向）
+const facing = it => new THREE.Vector3(0, 0, 1).applyQuaternion(it.mesh.quaternion).setY(0).normalize();
+function buildSpheres() {
+  sphereGroup.clear();
+  const md = mode(); popStart = performance.now();
+  active().forEach((it, n) => {
+    it.r = reachAt(it, nNow(it)) * (zone ? zoneScale : scale);
+    const g = new THREE.Group(), parts = [];   // parts: [material, 元の濃さ, uniform か]
+    const add = (obj, mat, op, uni) => { g.add(obj); parts.push([mat, op, uni]); return obj; };
+    if (md === 'map') {
+      g.position.copy(it.ground); g.position.y += 0.012 + n * 0.0015;
+      const fm = basic(CS_COL, 0.16), em = basic(CS_DARK, 0.85), dm = basic(CS_DARK, 0.95);
+      const d1 = add(new THREE.Mesh(discGeo, fm), fm, 0.16), d2 = add(new THREE.Mesh(edgeGeo, em), em, 0.85);
+      d1.scale.setScalar(it.r); d2.scale.setScalar(it.r); g.userData.sz = [d1, d2];
+      add(new THREE.Mesh(flat(new THREE.CircleGeometry(0.06, 20)), dm), dm, 0.95);
+      g.traverse(o => { if (o.isMesh) o.renderOrder = 10; });
+    } else {
+      g.position.copy(it.pos);
+      g.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), facing(it));
+      const eye = md === 'eye', op = eye ? 0.8 : 1, dm = domeMat(op, eye), d = add(new THREE.Mesh(domeGeo, dm), dm, op, true);
+      d.scale.setScalar(it.r); d.renderOrder = 2;
+      const ro = eye ? 0.45 : 0.7, rm = basic(CS_DARK, ro), rim = add(new THREE.Mesh(new THREE.RingGeometry(0.985, 1, 96), rm), rm, ro);
+      rim.scale.setScalar(it.r); rim.renderOrder = 2;   // 半球の切り口（パッケージの面）の輪
+      g.userData.pop = g.userData.sz = [d, rim];
+    }
+    if (md !== 'eye') it.tagAt = null;
+    g.userData.it = it; g.userData.parts = parts; it.sphere = g;
+    sphereGroup.add(g);
+  });
+}
+// 選んだ商品と関係のないシグナルを薄くする
+function setStrength(it, s) {
+  for (const [m, op, uni] of it.sphere.userData.parts) { if (uni) m.uniforms.op.value = op * s; else m.opacity = op * s; }
+}
+// コーナーを開いた瞬間に半球が1回だけ広がる。シグナルポイントは広がりきってから出る
+function animateSignals(now) {
+  if (mode() === 'map' || now - popStart > POP + 400) return;
+  const k = Math.min(1, (now - popStart) / POP), e = 1 + 2.2 * (k - 1) ** 3 + 1.2 * (k - 1) ** 2;   // 少し行き過ぎて戻る
+  for (const it of active()) for (const m of it.sphere.userData.pop || []) m.scale.setScalar(Math.max(0.001, e * it.r));
+  const p = Math.min(1, Math.max(0, (now - popStart - POP * 0.8) / 250));
+  for (const pt of points) pt.g.scale.setScalar(Math.max(0.001, p));
+}
+function setOverlay(on) {
+  overlay = on;
+  for (const m of [ptMat, ptRingMat]) { m.depthTest = !on; m.needsUpdate = true; }
+}
+
+// ================= シグナルポイント：2つのシグナルが交わる所を一点で表す =================
+// 2つの円（球）が交わる所の真ん中（＝2商品のシグナルがちょうど拮抗する所）を点にする。
+// マップは床の上の円で、客視点とコーナーでは半球（パッケージの位置）で計算する
+const ptGroup = new THREE.Group(); scene.add(ptGroup);
+// 半透明の青い三角錐（底が三角、上がとがる。真上から見ると三角）。輪郭の線は濃い青で、透けていても形が分かるように
+const ptGeo = new THREE.CylinderGeometry(0, 0.11, 0.24, 3), ptMat = new THREE.MeshStandardMaterial({ color: '#2f6fd6', roughness: 0.35, metalness: 0.05, emissive: '#1d4fa8', emissiveIntensity: 0.4, flatShading: true, transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide });
+const ptRing = new THREE.EdgesGeometry(ptGeo), ptRingMat = new THREE.LineBasicMaterial({ color: '#0d2a5c', transparent: true, opacity: 0.9 });
+let points = [];
+function computePoints() {
+  ptGroup.clear(); points = [];
+  const cs = active(), dome = mode() !== 'map';
+  for (let i = 0; i < cs.length; i++) for (let j = i + 1; j < cs.length; j++) {
+    const A = cs[i], B = cs[j];
+    const pa = dome ? A.pos : A.ground, pb = dome ? B.pos : B.ground;
+    const v = pb.clone().sub(pa); if (!dome) v.y = 0;
+    const d = v.length();
+    if (d >= A.r + B.r) continue;                       // 届いていない
+    // A から a の所（片方がもう片方を包むときは、包まれた側の中心に寄せる）
+    let a = d > 1e-6 ? (d * d + A.r * A.r - B.r * B.r) / (2 * d) : 0;
+    a = Math.max(0, Math.min(d, a));
+    const p = pa.clone().addScaledVector(v, d > 1e-6 ? a / d : 0);
+    if (dome) p.addScaledVector(facing(A).add(facing(B)).normalize(), Math.min(A.r, B.r) * 0.35);   // 半球は前にしかないので、少し手前に出す
+    else p.y = Math.max(A.ground.y, B.ground.y) + 0.07;
+    const g = new THREE.Group(); g.position.copy(p);
+    const dot = new THREE.Mesh(ptGeo, ptMat), halo = new THREE.LineSegments(ptRing, ptRingMat);
+    if (!dome) { dot.scale.setScalar(3); halo.scale.setScalar(3); }   // 真上から小さく見えるので大きく
+    dot.renderOrder = overlay ? 11 : 4; halo.renderOrder = overlay ? 11 : 4;
+    g.add(dot, halo);
+    const pt = { a: A, b: B, p, g, depth: A.r + B.r - d };
+    g.userData.pt = pt; dot.userData.pt = pt;
+    ptGroup.add(g); points.push(pt);
+  }
+  $('#count').textContent = zone
+    ? `「${zone.name}」${zone.items.length} 商品 ／ キャラ付き ${zone.charas.length} ／ シグナルポイント ${points.length}`
+    : `${items.length} 商品 ／ キャラ付き ${charas.length} ／ シグナルポイント ${points.length}`;
+}
+
+// ================= 商品名と距離のラベル（地図の地名のように商品の上に） =================
+const tagsEl = $('#tags');
+for (const it of charas) {
+  const el = document.createElement('div'); el.className = 'tag';
+  el.innerHTML = '<b></b><span></span>'; el.querySelector('b').textContent = it.name;
+  tagsEl.append(el); it.tag = el;
+}
+const NEAR_M = 12, NEAR_N = 5;   // 客視点で名前を出す距離（m）と、近い順に出す最大の数
+function updateTags() {
+  const placed = [];
+  const show = $('#ltag').checked && $('#lcs').checked, r = rd.domElement.getBoundingClientRect(), v = new THREE.Vector3();
+  for (const it of charas) it.tag.style.display = 'none';
+  // 客視点（売り場全体）では、カメラの近く（NEAR_M 以内）で画面に入っている商品だけ、近い順に NEAR_N 個まで名前を出す
+  let near = null;
+  if (mode() === 'eye') {
+    const cp = pcam.position, inView = it => { v.copy(it.pos).project(cam); return v.z < 1 && Math.abs(v.x) < 1.05 && Math.abs(v.y) < 1.05; };
+    near = new Set(active().map(it => [it, Math.hypot(it.pos.x - cp.x, it.pos.z - cp.z)]).filter(([it, d]) => d < NEAR_M && inView(it))
+      .sort((a, b) => a[1] - b[1]).slice(0, NEAR_N).map(([it]) => it));
+  }
+  for (const it of active()) {
+    v.copy(it.pos); v.y += zone ? 0.2 : 0.3; v.project(cam);
+    const f = sel(), picked = f && (f === it || f.a === it || f.b === it);
+    const ok = show && v.z < 1 && (f ? picked : !near || near.has(it));
+    it.tag.style.display = ok ? '' : 'none';
+    if (ok) {
+      it.tag.querySelector('span').textContent = Math.round(it.r * 100) + ' cm';   // 推定かどうかは詳細の画面で出す
+      // 重なるラベルは上へずらす
+      const x = (v.x + 1) / 2 * r.width, w = it.tag.offsetWidth, h = it.tag.offsetHeight; let y = (1 - v.y) / 2 * r.height;
+      for (let k = 0; k < placed.length; k++) { const q = placed[k]; if (Math.abs(q[0] - x) < (q[2] + w) / 2 && y > q[1] - q[3] && y - h < q[1]) { y = q[1] - q[3]; k = -1; } }
+      placed.push([x, y, w, h]);
+      it.tag.style.left = x + 'px'; it.tag.style.top = y + 'px';
+    }
+  }
+}
+
+// ================= 1個だけ ↔ 売り場どおりに積んだとき =================
+let stackPlay = null, stackPtsAt = 0;
+function applyStack(full) {
+  for (const it of active()) {
+    it.r = reachAt(it, nNow(it)) * (zone ? zoneScale : scale);
+    for (const m of it.sphere?.userData.sz || []) m.scale.setScalar(Math.max(0.001, it.r));
+  }
+  const now = performance.now();
+  if (full || now - stackPtsAt > 140) { stackPtsAt = now; computePoints(); applyVisibility(); showInfo(); }
+  $('#stackT').value = stackT;
+  $('.stack .t b').textContent = '積んだ数：' + (stackT >= 1 ? '売り場どおり' : stackT <= 0 ? '1個だけ' : '積んでいく途中');
+}
+$('#stackT').addEventListener('input', () => { stackPlay = null; $('#stackPlay').textContent = '1個 → 売り場どおり を見る'; stackT = +$('#stackT').value; applyStack(); });
+$('#stackT').addEventListener('change', () => applyStack(true));
+$('#stackPlay').onclick = () => {
+  if (stackPlay) { stackPlay = null; $('#stackPlay').textContent = '1個 → 売り場どおり を見る'; applyStack(true); return; }
+  stackPlay = { s: performance.now() }; $('#stackPlay').textContent = '止める';
+};
+// 1個だけを少し見せてから、4秒かけて売り場どおりまで積んでいく
+function stepStack(now) {
+  if (!stackPlay) return;
+  const k = (now - stackPlay.s - 700) / 4000;
+  stackT = Math.max(0, Math.min(1, k)); applyStack(k >= 1);
+  if (k >= 1) { stackPlay = null; $('#stackPlay').textContent = '1個 → 売り場どおり を見る'; }
+}
+
+// ================= 表示の切り替え =================
+let focus = null;   // 商品 または シグナルポイント
+const sel = () => focus && (focus.a || focus.chara) ? focus : null;
+function applyVisibility() {
+  const cs = $('#lcs').checked, fade = $('#lfade').checked;
+  const focus = sel();   // キャラのない商品を選んだときはシグナルの見え方を変えない
+  const rel = it => !focus || focus === it || (focus.a && (focus.a === it || focus.b === it));
+  for (const it of charas) if (it.sphere) it.sphere.visible = false;
+  for (const it of active()) {
+    it.sphere.visible = cs;
+    setStrength(it, !focus ? 1 : rel(it) ? 1.4 : 0.15);
+  }
+  ptGroup.visible = $('#lpt').checked;
+  $('#csHint').textContent = { map: '床の円＝届く距離', eye: '半球＝届く距離', dome: '半球＝届く距離' }[mode()];
+  for (const pt of points) pt.g.visible = !focus || focus === pt || focus === pt.a || focus === pt.b;
+  for (const it of items) for (const m of it.faces) {
+    const o = fade && !it.chara ? 0.25 : 1;
+    if (m.opacity !== o) { m.opacity = o; m.transparent = o < 1 || m.alphaTest > 0; m.needsUpdate = true; }
+  }
+}
+const rebuild = () => { buildSpheres(); computePoints(); applyVisibility(); };
+for (const id of ['#lcs', '#lpt', '#ltag', '#lfade']) $(id).addEventListener('change', applyVisibility);
+const showScale = () => {
+  $('#scaleL').textContent = zone ? 'コーナー内の倍率' : '届く距離の倍率';
+  $('#scaleV').textContent = '×' + (zone ? zoneScale : scale).toFixed(2);
+  $('#scale').value = zone ? zoneScale : scale;
+};
+$('#scale').addEventListener('input', () => { if (zone) zoneScale = +$('#scale').value; else scale = +$('#scale').value; showScale(); rebuild(); showInfo(); });
+showScale();
+
+// 視点
+const WALL_LEN = WALL_STRIPS.reduce((a, w) => a + w.len, 0) * SHAKU;
+const BX = [W([100, 0])[0], WALL_X + 1.1], BZ = [W([0, 180])[1], Math.max(W([0, 2220])[1], WALL_Z0 + WALL_LEN)];
+const mid = [(BX[0] + BX[1]) / 2, (BZ[0] + BZ[1]) / 2], span = Math.max(BX[1] - BX[0], BZ[1] - BZ[0]);
+// 客視点：入口側、島と壁のケースのあいだの通路に立って奥を見る
+const AISLE_X = (W([1100, 0])[0] + WALL_X) / 2;
+// 縦長の画面（スマホ）では、通路の先を少し見下ろして、右の壁のケースと左の島が両方入るようにする
+const portrait = () => stage.clientWidth < stage.clientHeight;
+const eyePose = () => portrait()
+  ? [new THREE.Vector3(AISLE_X - 0.6, 1.7, BZ[1] + 5), new THREE.Vector3(AISLE_X + 0.2, -0.8, BZ[0] + 7)]
+  : [new THREE.Vector3(AISLE_X - 1.6, 1.6, BZ[1] + 4), new THREE.Vector3(mid[0] - 1.5, 0.9, BZ[0] + 3)];
+let EYE = eyePose();
+let tween = null, view = 'vEye';
+function setView(id, keepZone) {
+  if (walkOn()) saveWalk();
+  view = id;
+  if (!keepZone && zone) { zone = null; focus = null; showScale(); markZones(); }
+  document.querySelectorAll('.views button').forEach(b => b.setAttribute('aria-pressed', b.id === id));
+  const map = id === 'vMap';
+  cam = map ? ocam : pcam; ctl = map ? ctlO : ctlP; ctlP.enabled = !map && !!zone; ctlO.enabled = map;
+  scene.fog = map ? null : FOG; ceiling.visible = !map && !(zone && !zone.wall);   // 島を見下ろすときは天井の梁が邪魔なので外す
+  setOverlay(map); rebuild(); showInfo();
+  updateHint();
+  if (map) {   // 野菜コーナーとまわりが入るように、北を上にして真上から
+    const oz = portrait() ? span * 0.3 : 0;   // スマホは下に設定の板があるので、売り場を画面の上寄せにする
+    ocam.position.set(mid[0], 80, mid[1] + oz + 0.0001); ctlO.target.set(mid[0], 0, mid[1] + oz); ocam.zoom = portrait() ? 1.35 : 1; ocam.updateProjectionMatrix();
+  } else if (!keepZone) {
+    EYE = eyePose();
+    const [p1, t1] = walkPose ?? EYE;
+    tween = { p0: pcam.position.clone(), t0: ctlP.target.clone(), p1: p1.clone(), t1: t1.clone(), s: performance.now() };
+  }
+  resize();
+}
+// コーナーを正面から見る：壁のケースは通路から、島は手前（客の来る側）から少し見下ろす
+function setZone(z) {
+  if (walkOn()) saveWalk();
+  zone = z; focus = null; showInfo(); showScale(); markZones();
+  setView('vEye', true); ctlP.enabled = true; walk.dest = null;
+  document.querySelectorAll('.views button').forEach(b => b.setAttribute('aria-pressed', false));
+  const ps = z.items.map(i => i.pos), xs = ps.map(p => p.x), zs = ps.map(p => p.z);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs), cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
+  const vf = THREE.MathUtils.degToRad(pcam.fov), hf = 2 * Math.atan(Math.tan(vf / 2) * pcam.aspect);
+  let p, tg;
+  if (z.wall) {
+    const d = Math.min(portrait() ? 5 : 9, Math.max(2.2, ((z1 - z0) / 2 + 0.4) / Math.tan(hf / 2), 1.1 / Math.tan(vf / 2)));
+    p = new THREE.Vector3(WALL_X - d, 1.8, cz); tg = new THREE.Vector3(WALL_X + 0.1, 0.7, cz);
+  } else {
+    const d = Math.min(portrait() ? 7 : 12, Math.max(3, ((x1 - x0) / 2 + 0.6) / Math.tan(hf / 2), ((z1 - z0) / 2 + 0.6) / Math.tan(vf / 2)));
+    p = new THREE.Vector3(cx, 0.8 + d * 0.75, z1 + d * 0.7); tg = new THREE.Vector3(cx, 0.8, cz);
+  }
+  tween = { p0: pcam.position.clone(), t0: ctlP.target.clone(), p1: p, t1: tg, s: performance.now() };
+}
+function markZones() { document.querySelectorAll('#zones button').forEach(b => b.setAttribute('aria-pressed', zone && b.dataset.id === zone.id)); }
+for (const z of ZONES) {
+  const b = document.createElement('button'); b.dataset.id = z.id; b.setAttribute('aria-pressed', false);
+  b.textContent = z.name;
+  if (z.charas.length) { const i = document.createElement('i'); i.textContent = z.charas.length; i.title = 'キャラ付き'; b.append(i); }
+  b.onclick = () => setZone(z); $('#zones').append(b);
+}
+$('#more').onclick = () => { const o = $('#legend').classList.toggle('open'); $('#more').setAttribute('aria-expanded', o); $('#more').textContent = o ? '設定を閉じる' : '表示の設定'; };
+$('#vEye').onclick = () => setView('vEye');
+$('#vMap').onclick = () => setView('vMap');
+pcam.position.copy(EYE[0]); ctlP.target.copy(EYE[1]);
+
+// 商品・シグナルポイントを指す・選ぶ
+const ray = new THREE.Raycaster(), mouse = new THREE.Vector2(), meshes = items.map(i => i.mesh);
+const pick = e => {
+  const r = rd.domElement.getBoundingClientRect();
+  mouse.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1);
+  ray.setFromCamera(mouse, cam);
+  const targets = [...meshes, ...(ptGroup.visible ? points.filter(p => p.g.visible).map(p => p.g.children[0]) : [])];
+  const o = ray.intersectObjects(targets)[0]?.object;
+  return o ? (o.userData.pt || o.userData.it) : null;
+};
+const nameOf = o => o.a ? `シグナルポイント：${o.a.name} × ${o.b.name}` : o.name;
+let hoverEv = null;
+rd.domElement.addEventListener('pointermove', e => {
+  if (e.pointerType !== 'mouse') return;
+  if (e.buttons) { $('#tip').hidden = true; ring.visible = false; return; }
+  if (!hoverEv) requestAnimationFrame(() => { hover(hoverEv); hoverEv = null; });
+  hoverEv = e;
+});
+rd.domElement.addEventListener('pointerleave', () => { $('#tip').hidden = true; ring.visible = false; });
+function hover(e) {
+  const o = pick(e), tip = $('#tip');
+  tip.hidden = !o; rd.domElement.style.cursor = o ? 'pointer' : '';
+  floorCursor(o ? null : e);
+  if (o) { tip.textContent = nameOf(o); tip.style.left = e.clientX + 'px'; tip.style.top = e.clientY + 'px'; }
+}
+let down;
+rd.domElement.addEventListener('pointerdown', e => down = [e.clientX, e.clientY]);
+rd.domElement.addEventListener('click', e => {
+  if (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) > (e.pointerType === 'mouse' ? 5 : 12)) return;
+  focus = pick(e); showInfo(); applyVisibility();
+  if (focus && !focus.a) openDetail(focus);
+  else if (!focus && walkOn()) { const g = floorAt(e); if (g) { walk.dest = g; ring.visible = false; } }   // 床をクリック → そこまで歩く
+});
+
+// ================= 客視点：売り場の中を歩く =================
+// ドラッグ＝見回す（つかんだ景色が指についてくる）、ホイール／ピンチ＝指した方へ進む・戻る、
+// 右ドラッグ／2本指＝横や前後へずれる、床をクリック＝そこまで歩く、WASD・矢印キー・画面右下のボタン＝歩く
+const cv = rd.domElement;
+const OBST = [...ISLANDS, TOMATO_AREA].map(([x0, y0, x1, y1]) => { const [a, b] = W([x0, y0]), [c, d] = W([x1, y1]); return [Math.min(a, c), Math.min(b, d), Math.max(a, c), Math.max(b, d)]; });
+const BODY = 0.35;   // 棚や台からこれだけ離れて立つ（m）
+const walk = { yaw: 0, pitch: 0, vel: new THREE.Vector3(), pend: new THREE.Vector3(), keys: new Set(), fast: false, hold: null, dest: null };
+let walkPose = null;   // 店内マップやコーナーから戻ったときに、歩いていた所へ戻る
+function walkOn() { return view === 'vEye' && !zone; }
+function saveWalk() { walkPose = [pcam.position.clone(), ctlP.target.clone()]; }
+const fwd = () => new THREE.Vector3(Math.sin(walk.yaw), 0, -Math.cos(walk.yaw));
+const side = () => new THREE.Vector3(Math.cos(walk.yaw), 0, Math.sin(walk.yaw));
+function syncWalk() {
+  const d = ctlP.target.clone().sub(pcam.position).normalize();
+  walk.yaw = Math.atan2(d.x, -d.z); walk.pitch = Math.asin(THREE.MathUtils.clamp(d.y, -1, 1));
+}
+function collide(p) {
+  p.x = THREE.MathUtils.clamp(p.x, BX[0] - 1.2, WALL_X - 0.45);   // 野菜コーナーの外へ出すぎない
+  p.z = THREE.MathUtils.clamp(p.z, BZ[0] - 1.5, BZ[1] + 6);
+  for (const [x0, z0, x1, z1] of OBST) {
+    const a = x0 - BODY, b = z0 - BODY, c = x1 + BODY, d = z1 + BODY;
+    if (p.x <= a || p.x >= c || p.z <= b || p.z >= d) continue;
+    const m = Math.min(p.x - a, c - p.x, p.z - b, d - p.z);   // いちばん近い辺の外へ押し出す
+    if (m === p.x - a) p.x = a; else if (m === c - p.x) p.x = c; else if (m === p.z - b) p.z = b; else p.z = d;
+  }
+  return p;
+}
+const floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+function floorAt(e) {
+  const r = cv.getBoundingClientRect();
+  mouse.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1);
+  ray.setFromCamera(mouse, cam);
+  const g = ray.ray.intersectPlane(floorPlane, new THREE.Vector3());
+  return g && g.distanceTo(pcam.position) < 25 ? g : null;
+}
+// 床を指している所に出る輪（クリックするとそこまで歩く）
+const ring = new THREE.Mesh(flat(new THREE.RingGeometry(0.16, 0.22, 40)), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.85, depthWrite: false }));
+ring.renderOrder = 5; ring.visible = false; scene.add(ring);
+function floorCursor(e) {
+  const g = e && walkOn() && !tween ? floorAt(e) : null;
+  ring.visible = !!g; if (g) ring.position.set(g.x, 0.012, g.z);
+  if (g) cv.style.cursor = 'pointer';
+}
+// 指・マウス
+const ptrs = new Map();
+const pinch = () => { const [a, b] = [...ptrs.values()]; return { d: Math.hypot(a.x - b.x, a.y - b.y), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; };
+let pinch0 = null;
+const lookBy = (dx, dy) => {
+  const k = THREE.MathUtils.degToRad(pcam.fov) / cv.clientHeight;   // 画面の高さ＝縦の画角：つかんだ所が指についてくる
+  walk.yaw -= dx * k; walk.pitch = THREE.MathUtils.clamp(walk.pitch + dy * k, -1.25, 0.7);
+};
+const slideBy = (dx, dy) => { const s = 6 / cv.clientWidth; pcam.position.addScaledVector(side(), -dx * s).addScaledVector(fwd(), dy * s); };
+cv.addEventListener('pointerdown', e => {
+  if (!walkOn()) return;
+  stopTween(); walk.dest = null; syncIfNeeded();
+  try { cv.setPointerCapture(e.pointerId); } catch {}
+  ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey || e.ctrlKey || e.metaKey });
+  pinch0 = ptrs.size === 2 ? pinch() : null;
+});
+cv.addEventListener('pointermove', e => {
+  const q = ptrs.get(e.pointerId); if (!q || !walkOn()) return;
+  const dx = e.clientX - q.x, dy = e.clientY - q.y; q.x = e.clientX; q.y = e.clientY;
+  if (ptrs.size === 1) { if (q.pan) slideBy(dx, dy); else lookBy(dx, dy); }
+  else if (ptrs.size === 2 && pinch0) {
+    const n = pinch();
+    walk.pend.addScaledVector(fwd(), (n.d - pinch0.d) * 0.015);   // 指を広げる＝前へ
+    slideBy(n.x - pinch0.x, n.y - pinch0.y);
+    pinch0 = n;
+  }
+});
+const lift = e => { ptrs.delete(e.pointerId); pinch0 = ptrs.size === 2 ? pinch() : null; };
+cv.addEventListener('pointerup', lift); cv.addEventListener('pointercancel', lift);
+cv.addEventListener('contextmenu', e => e.preventDefault());
+cv.addEventListener('wheel', e => {
+  if (!walkOn()) return;
+  e.preventDefault(); stopTween(); walk.dest = null;
+  const dy = e.deltaY * (e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 400 : 1);
+  const g = floorAt(e), dir = g ? g.sub(pcam.position).setY(0).normalize() : fwd();   // 指している方へ進む
+  walk.pend.addScaledVector(dir, THREE.MathUtils.clamp(-dy * 0.006, -1.5, 1.5));
+}, { passive: false });
+// キーボード
+const KEYS = { w: 'f', arrowup: 'f', s: 'b', arrowdown: 'b', a: 'sl', d: 'sr', arrowleft: 'l', q: 'l', arrowright: 'r', e: 'r' };
+addEventListener('keydown', e => {
+  const k = KEYS[e.key.toLowerCase()];
+  if (!k || !walkOn() || !$('#detail').hidden || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || e.metaKey || e.ctrlKey || e.altKey) return;
+  e.preventDefault(); stopTween(); walk.dest = null; walk.keys.add(k); walk.fast = e.shiftKey;
+});
+addEventListener('keyup', e => { const k = KEYS[e.key.toLowerCase()]; if (k) walk.keys.delete(k); walk.fast = e.shiftKey; });
+addEventListener('blur', () => { walk.keys.clear(); walk.hold = null; });
+// 画面のボタン：押している間だけ歩く・向きを変える
+for (const b of document.querySelectorAll('#pad .walk button')) {
+  const stop = () => { walk.hold = null; b.classList.remove('on'); };
+  b.addEventListener('pointerdown', e => { e.preventDefault(); try { b.setPointerCapture(e.pointerId); } catch {} stopTween(); walk.dest = null; walk.hold = b.dataset.h; b.classList.add('on'); });
+  b.addEventListener('pointerup', stop); b.addEventListener('pointercancel', stop); b.addEventListener('lostpointercapture', stop);
+  b.addEventListener('click', e => {   // キーボードで押したとき
+    if (e.detail) return;
+    const h = b.dataset.h;
+    if (h === 'f' || h === 'b') walk.pend.addScaledVector(fwd(), h === 'f' ? 0.8 : -0.8); else walk.yaw += h === 'r' ? 0.3 : -0.3;
+  });
+  b.addEventListener('contextmenu', e => e.preventDefault());
+}
+$('#reset').onclick = () => {
+  if (zone) setZone(zone);
+  else if (view === 'vMap') setView('vMap');
+  else { walkPose = null; walk.dest = null; walk.pend.set(0, 0, 0); setView('vEye'); }
+};
+let needSync = false;
+function stopTween() { if (tween) { tween = null; needSync = true; } }
+function syncIfNeeded() { if (needSync) { syncWalk(); needSync = false; } }
+function walkTick(dt) {
+  syncIfNeeded();
+  const K = walk.keys, H = walk.hold, f = fwd(), sd = side(), p = pcam.position;
+  const mv = (K.has('f') || H === 'f' ? 1 : 0) - (K.has('b') || H === 'b' ? 1 : 0);
+  const st = (K.has('sr') ? 1 : 0) - (K.has('sl') ? 1 : 0);
+  const tr = (K.has('r') || H === 'r' ? 1 : 0) - (K.has('l') || H === 'l' ? 1 : 0);
+  walk.yaw += tr * 1.4 * dt;
+  const sp = walk.fast ? 4 : 1.8;
+  const target = f.clone().multiplyScalar(mv * sp).addScaledVector(sd, st * sp);
+  walk.vel.lerp(target, 1 - Math.exp(-dt * 10));
+  p.addScaledVector(walk.vel, dt);
+  const s = 1 - Math.exp(-dt * 9);
+  p.addScaledVector(walk.pend, s); walk.pend.multiplyScalar(1 - s);
+  if (walk.dest) {
+    const t = 1 - Math.exp(-dt * 4), dx = walk.dest.x - p.x, dz = walk.dest.z - p.z;
+    p.x += dx * t; p.z += dz * t;
+    if (Math.hypot(dx, dz) < 0.03) walk.dest = null;
+  }
+  collide(p);
+  const d = new THREE.Vector3(Math.sin(walk.yaw) * Math.cos(walk.pitch), Math.sin(walk.pitch), -Math.cos(walk.yaw) * Math.cos(walk.pitch));
+  ctlP.target.copy(p).add(d); pcam.lookAt(ctlP.target);
+}
+function updateHint() {
+  const touch = matchMedia('(pointer:coarse)').matches;
+  $('#hint').textContent = view === 'vMap'
+    ? (touch ? '指でずらす・2本指で拡大' : 'ドラッグで移動・ホイールでその場所を拡大') + '・商品やシグナルポイントを押すと詳細（Esc で戻る）'
+    : zone ? (touch ? '指で回す・2本指で拡大と移動' : 'ドラッグで回す・右ドラッグで移動・ホイールでその場所を拡大') + '・商品を押すと詳細'
+    : touch ? '指で見回す・ピンチで前後・床を押すとそこへ歩く・下のボタンでも歩ける'
+    : 'ドラッグで見回す・ホイールで前後・床をクリックでそこへ歩く・WASD／矢印キーで歩く（Shift で速く）・右ドラッグで横へ';
+  $('#pad .walk').hidden = !walkOn();
+}
+syncWalk(); updateHint();
+// スマホでは歩くボタンを下の板のすぐ上に置く（商品の棚にかぶらないように）
+const placePad = () => { const m = matchMedia('(max-width:640px)').matches; $('#pad').style.bottom = m ? (innerHeight - $('#legend').getBoundingClientRect().top + 8) + 'px' : ''; };
+new ResizeObserver(placePad).observe($('#legend')); addEventListener('resize', placePad); placePad();
+
+// ================= 商品名でさがす：選んだ商品の前まで行き、上に印を出す =================
+const kana = t => (t || '').normalize('NFKC').toLowerCase().replace(/[ァ-ヶ]/g, c => String.fromCharCode(c.charCodeAt(0) - 0x60)).replace(/[\s・（）()]/g, '');
+const qIn = $('#q'), qRes = $('#qres');
+const marker = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.16, 20), new THREE.MeshBasicMaterial({ color: '#1d2329' }));
+marker.rotation.x = Math.PI; marker.visible = false; marker.renderOrder = 12; scene.add(marker);
+let markT = 0;
+function stepMarker(now) {
+  if (!marker.visible) return;
+  const k = (now - markT) / 1000; if (k > 8) { marker.visible = false; return; }
+  const s = view === 'vMap' && !zone ? 3.5 : 1; marker.scale.setScalar(s);
+  marker.position.y = marker.userData.y + (0.06 + Math.abs(Math.sin(k * 4)) * 0.1) * s;
+}
+function runSearch() {
+  const q = kana(qIn.value); qRes.replaceChildren();
+  if (!q) { qRes.hidden = true; return; }
+  const hits = items.filter(it => kana(it.name).includes(q) || kana(CHARA_NAME[it.name]).includes(q))
+    .sort((a, b) => (kana(a.name).startsWith(q) ? 0 : 1) - (kana(b.name).startsWith(q) ? 0 : 1) || b.chara - a.chara || a.name.length - b.name.length).slice(0, 40);
+  if (!hits.length) { const li = document.createElement('li'); li.className = 'none'; li.textContent = '見つからない'; qRes.append(li); }
+  for (const it of hits) {
+    const li = document.createElement('li'), b = document.createElement('button');
+    b.textContent = it.name;
+    if (it.chara) { const c = document.createElement('span'); c.className = 'c'; c.textContent = CHARA_NAME[it.name] || 'キャラ付き'; b.append(c); }
+    const sm = document.createElement('small'); sm.textContent = it.where; b.append(sm);
+    b.onclick = () => goTo(it);
+    b.onkeydown = e => {
+      if (e.key === 'ArrowDown') { e.preventDefault(); li.nextElementSibling?.querySelector('button')?.focus(); }
+      if (e.key === 'ArrowUp') { e.preventDefault(); (li.previousElementSibling?.querySelector('button') ?? qIn).focus(); }
+    };
+    li.append(b); qRes.append(li);
+  }
+  qRes.hidden = false;
+}
+qIn.addEventListener('input', runSearch);
+qIn.addEventListener('focus', () => { if (qIn.value) runSearch(); });
+qIn.addEventListener('keydown', e => {
+  if (e.key === 'Enter') { e.preventDefault(); qRes.querySelector('button')?.click(); }
+  if (e.key === 'ArrowDown') { e.preventDefault(); qRes.querySelector('button')?.focus(); }
+  if (e.key === 'Escape') { e.stopPropagation(); qIn.value = ''; runSearch(); qIn.blur(); }
+});
+document.addEventListener('pointerdown', e => { if (!e.target.closest('.search')) qRes.hidden = true; });
+function goTo(it) {
+  qRes.hidden = true; qIn.blur();
+  if (view === 'vMap' && !zone) {   // 店内マップ：その商品を画面の真ん中にして寄る
+    ocam.position.set(it.pos.x, 80, it.pos.z + 0.0001); ctlO.target.set(it.pos.x, 0, it.pos.z);
+    ocam.zoom = Math.max(ocam.zoom, 2.5); ocam.updateProjectionMatrix();
+  } else {                          // 客視点（コーナーを見ていたら客視点に戻す）：商品の正面、1.5 m 手前に立って見る
+    if (zone) setView('vEye');
+    const stand = it.pos.clone().addScaledVector(facing(it), 1.5); stand.y = pcam.position.y > 1 && pcam.position.y < 2 ? pcam.position.y : 1.6; collide(stand);
+    walk.dest = null; walk.pend.set(0, 0, 0);
+    tween = { p0: pcam.position.clone(), t0: ctlP.target.clone(), p1: stand, t1: it.pos.clone(), s: performance.now() };
+  }
+  focus = it; showInfo(); applyVisibility();
+  marker.userData.y = it.pos.y + (it.where === '丸カゴ' ? 0.3 : 0.25); marker.position.set(it.pos.x, marker.userData.y, it.pos.z); markT = performance.now(); marker.visible = true;
+}
+function showInfo() {
+  const box = $('#info');
+  if (focus && focus.a && !points.includes(focus)) focus = points.find(p => p.a === focus.a && p.b === focus.b) || null;
+  if (!focus) { box.hidden = true; return; }
+  box.hidden = false; box.replaceChildren();
+  const x = document.createElement('button'); x.className = 'close'; x.textContent = '×'; x.setAttribute('aria-label', '閉じる');
+  x.onclick = () => { focus = null; showInfo(); applyVisibility(); }; box.append(x);
+  const h2 = document.createElement('h2'), p = document.createElement('p'); p.className = 'where'; box.append(h2, p);
+  if (focus.a) {
+    h2.textContent = 'シグナルポイント';
+    p.textContent = `${focus.a.name} と ${focus.b.name} のキャラクターシグナルが拮抗する所`;
+    const d = document.createElement('div'); d.innerHTML = '<div class="big"></div><span style="font-size:12px;color:var(--sub)">シグナルどうしの重なりの深さ</span>';
+    d.querySelector('.big').textContent = focus.depth.toFixed(2) + ' m'; box.append(d);
+    const ul = document.createElement('ul');
+    for (const it of [focus.a, focus.b]) { const li = document.createElement('li'); li.textContent = `${it.name}：${it.r.toFixed(1)} m（${it.where}）`; ul.append(li); }
+    box.append(ul);
+    return;
+  }
+  h2.textContent = focus.name;
+  p.textContent = focus.where;
+  { const b = document.createElement('button'); b.textContent = 'パッケージと詳しい情報'; b.style.cssText = 'width:100%;margin:0 0 10px'; b.onclick = () => openDetail(focus); box.append(b); }
+  if (focus.chara) {
+    if (focus.kari) h2.insertAdjacentHTML('beforeend', `<span class="kari">${focus.est ? '推定' : '仮の値'}</span>`);
+    if (CHARA_NAME[focus.name]) { const c = document.createElement('p'); c.style.cssText = 'margin:-6px 0 10px;font-size:13px'; c.textContent = 'キャラクター：' + CHARA_NAME[focus.name]; box.append(c); }
+    const d = document.createElement('div'); d.innerHTML = '<div class="big"></div><span style="font-size:12px;color:var(--sub)">キャラクターシグナルが届く距離</span>';
+    d.querySelector('.big').textContent = Math.round(focus.r * 100) + ' cm'; box.append(d);
+    { const k = zone ? zoneScale : scale, c = document.createElement('p'); c.style.cssText = 'margin:6px 0 0;font-size:12px;font-variant-numeric:tabular-nums';
+      c.textContent = `1個だけ ${Math.round(reachAt(focus, 1) * k * 100)} cm → 売り場どおり（${focus.count}個）${Math.round(reachAt(focus, focus.count) * k * 100)} cm`; box.append(c); }
+    const mine = points.filter(q => q.a === focus || q.b === focus);
+    const s = document.createElement('p'); s.style.cssText = 'margin:10px 0 0;font-size:12px';
+    s.textContent = mine.length ? `ほかのキャラ付き商品と交わるシグナルポイント ${mine.length} か所` : 'ほかのキャラ付き商品とは交わらない';
+    box.append(s);
+    if (mine.length) { const ul = document.createElement('ul'); for (const q of mine) { const li = document.createElement('li'); li.textContent = (q.a === focus ? q.b : q.a).name; ul.append(li); } box.append(ul); }
+  } else {
+    const s = document.createElement('p'); s.style.cssText = 'margin:0;font-size:12px;color:var(--sub)'; s.textContent = 'キャラクターは載っていない（シグナルなし）'; box.append(s);
+  }
+}
+addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  if (!$('#detail').hidden) { closeDetail(); return; }
+  focus = null; showInfo(); applyVisibility();
+});
+// ================= 商品の詳細：表のパッケージを拡大し、キャラクターの割合・名前・視認領域を出す =================
+const imgCache = {};
+const loadImg = src => imgCache[src] ??= new Promise((ok, ng) => { const im = new Image(); im.onload = () => ok(im); im.onerror = ng; im.src = src; });
+let detailFor = null, lastFocusEl = null;
+function closeDetail() { $('#detail').hidden = true; detailFor = null; lastFocusEl?.focus?.(); }
+async function drawPackage(cv, it, side) {
+  const ph = PHOTOS[it.name], cd = CHAR_DATA[it.name];
+  const src = side === 1 ? (ph[1] ?? ph[0]) : ph[0];
+  const im = await loadImg(src);
+  if (detailFor !== it) return;
+  const pk = side === 0 && cd ? cd.pkg : [0, 0, 10, 10];
+  const sx = im.width * pk[0] / 10, sy = im.height * pk[1] / 10, sw = im.width * (pk[2] - pk[0]) / 10, sh = im.height * (pk[3] - pk[1]) / 10;
+  const maxW = Math.min(620, cv.parentElement.clientWidth - 24), maxH = Math.min(innerHeight * (innerWidth < 700 ? 0.42 : 0.66), 620);
+  const sc = Math.min(maxW / sw, maxH / sh), W = sw * sc, H = sh * sc, dpr = Math.min(devicePixelRatio, 2);
+  cv.width = W * dpr; cv.height = H * dpr; cv.style.width = W + 'px'; cv.style.height = H + 'px';
+  const g = cv.getContext('2d'); g.scale(dpr, dpr); g.imageSmoothingQuality = 'high';
+  g.drawImage(im, sx, sy, sw, sh, 0, 0, W, H);
+  if (side === 0 && cd) {   // キャラクターを囲む
+    const b = cd.box, x = (im.width * b[0] / 10 - sx) * sc, y = (im.height * b[1] / 10 - sy) * sc, w = im.width * (b[2] - b[0]) / 10 * sc, h = im.height * (b[3] - b[1]) / 10 * sc;
+    g.save(); g.fillStyle = 'rgba(29,35,41,.35)'; g.beginPath(); g.rect(0, 0, W, H); g.rect(x, y, w, h); g.fill('evenodd'); g.restore();
+    g.strokeStyle = CS_COL; g.lineWidth = 2.5; g.strokeRect(x, y, w, h);
+    const lab = CHARA_NAME[it.name] || 'キャラクター';
+    g.font = '700 13px "Hiragino Sans",sans-serif'; const tw = g.measureText(lab).width + 12, ly = y > 22 ? y - 22 : y + h + 2;
+    const lx = Math.max(0, Math.min(x, W - tw)); g.fillStyle = CS_COL; g.fillRect(lx, ly, tw, 20); g.fillStyle = '#fff'; g.textBaseline = 'middle'; g.fillText(lab, lx + 6, ly + 10);
+  }
+}
+// 1個だけ と 積んだとき を並べて見せる（同じ大きさの枠に、1個／売り場の並びを縮めて入れる）
+async function drawTiles(cv, it, n) {
+  const ph = PHOTOS[it.name], cd = CHAR_DATA[it.name]; if (!ph) return;
+  const im = await loadImg(ph[0]); if (detailFor !== it) return;
+  const pk = cd ? cd.pkg : [0, 0, 10, 10];
+  const sx = im.width * pk[0] / 10, sy = im.height * pk[1] / 10, sw = im.width * (pk[2] - pk[0]) / 10, sh = im.height * (pk[3] - pk[1]) / 10;
+  const S = Math.max(160, Math.round(cv.clientWidth || 200)), dpr = Math.min(devicePixelRatio, 2);
+  cv.width = cv.height = S * dpr; const g = cv.getContext('2d'); g.scale(dpr, dpr); g.imageSmoothingQuality = 'high';
+  g.fillStyle = '#d6d0c4'; g.fillRect(0, 0, S, S);
+  // 並べる数：横は売り場の列（最大4）、縦は足りるだけ
+  const cols = n === 1 ? 1 : Math.min(4, Math.max(2, Math.round(Math.sqrt(n * sh / sw)))), rows = n === 1 ? 1 : Math.max(2, Math.ceil(Math.min(n, 16) / cols));
+  const gap = n === 1 ? 0 : 2, tw = (S - gap * (cols + 1)) / cols, th = tw * sh / sw, tot = rows * th + gap * (rows + 1);
+  const k = Math.min(1, S / tot), TW = tw * k, TH = th * k, ox = (S - (TW * cols + gap * (cols - 1))) / 2, oy = (S - (TH * rows + gap * (rows - 1))) / 2;
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+    const jx = n === 1 ? 0 : ((r * 7 + c * 3) % 5 - 2) * 0.6, jy = n === 1 ? 0 : ((r * 3 + c * 5) % 5 - 2) * 0.6;   // 少しだけずらして売り場らしく
+    g.drawImage(im, sx, sy, sw, sh, ox + c * (TW + gap) + jx, oy + r * (TH + gap) + jy, TW, TH);
+  }
+}
+function stackSection(it) {
+  const k = stackOf(it.name), N = Math.max(2, it.count), r1 = reachAt(it, 1), rN = reachAt(it, N), sec = document.createElement('section');
+  const h = document.createElement('h3'); h.textContent = '1個だけのとき と たくさん積んだとき'; sec.append(h);
+  if (PHOTOS[it.name]) {
+    const cmp = document.createElement('div'); cmp.className = 'cmp';
+    for (const [n, label, rr] of [[1, '1個だけ', r1], [N, `売り場どおり ${N}個`, rN]]) {
+      const f = document.createElement('figure'), cv = document.createElement('canvas'), cap = document.createElement('figcaption');
+      cv.setAttribute('role', 'img'); cv.setAttribute('aria-label', `${it.name}を${label}置いたところ`);
+      cap.textContent = label; const b = document.createElement('b'); b.textContent = Math.round(rr * 100) + ' cm'; cap.append(b);
+      f.append(cv, cap); cmp.append(f); requestAnimationFrame(() => drawTiles(cv, it, n));
+    }
+    sec.append(cmp);
+  }
+  // 積んだ数と視認領域のグラフ
+  const W = 300, H = 120, L = 34, R = 10, T = 10, B = 22, nMax = Math.max(N, 12);
+  const ys = []; for (let n = 1; n <= nMax; n++) ys.push(reachAt(it, n));
+  const yMax = Math.max(...ys) * 1.15, X = n => L + (n - 1) / (nMax - 1) * (W - L - R), Y = v => T + (1 - v / yMax) * (H - T - B);
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.setAttribute('class', 'chart');
+  svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', `積んだ数による視認領域の変化：1個で ${Math.round(r1 * 100)} cm、${N}個で ${Math.round(rN * 100)} cm`);
+  const pts = ys.map((v, i) => `${X(i + 1).toFixed(1)},${Y(v).toFixed(1)}`).join(' ');
+  svg.innerHTML = `<line x1="${L}" y1="${H - B}" x2="${W - R}" y2="${H - B}" stroke="#cfc6b4"/>
+    <line x1="${L}" y1="${T}" x2="${L}" y2="${H - B}" stroke="#cfc6b4"/>
+    <polyline points="${pts}" fill="none" stroke="${CS_COL}" stroke-width="2"/>
+    <circle cx="${X(1)}" cy="${Y(r1)}" r="4" fill="${CS_COL}"/><circle cx="${X(N)}" cy="${Y(rN)}" r="4" fill="#fff" stroke="${CS_COL}" stroke-width="2"/>
+    <text x="${L - 4}" y="${Y(r1) + 3}" text-anchor="end">${Math.round(r1 * 100)}</text>
+    <text x="${X(N)}" y="${Y(rN) - 8}" text-anchor="${X(N) > W - 50 ? 'end' : 'middle'}">${Math.round(rN * 100)} cm</text>
+    <text x="${L}" y="${H - 6}">1個</text><text x="${X(N)}" y="${H - 6}" text-anchor="${X(N) > W - 50 ? 'end' : 'middle'}">${N}個</text><text x="${W - R}" y="${H - 6}" text-anchor="end">${nMax === N ? '' : nMax + '個'}</text>`;
+  sec.append(svg);
+  const v = document.createElement('p'); v.className = 'verdict';
+  const ch = (rN / r1 - 1) * 100, same = k.same == null ? null : Math.round(k.same * 100), nm = CHARA_NAME[it.name] ? `「${CHARA_NAME[it.name]}」` : 'キャラクター';
+  v.textContent = ch <= -15
+    ? `積むと視認領域が ${Math.round(-ch)} % 小さくなる。${nm}の色が、パッケージのほかの所（文字・野菜の写真・地の色）と${same != null ? ` ${same} % 同じで` : '近く'}、たくさん並ぶと隣のパッケージの文字や絵とつながって1つの模様のように見える。${nm}が背景にまぎれて（カモフラージュ）、キャラクターとして見分けにくくなる。`
+    : ch >= 10
+    ? `積むと視認領域が ${Math.round(ch)} % 大きくなる。${nm}の色がパッケージのほかの所とはっきり違う${same != null ? `（同じ色は ${same} %）` : ''}ので、同じ顔がいくつも並ぶと1つの大きなかたまりとして目に入る。`
+    : `積んでも視認領域はあまり変わらない（${ch >= 0 ? '+' : ''}${Math.round(ch)} %）。まぎれる効果と、並んで目立つ効果がつり合っている。`;
+  sec.append(v);
+  const n2 = document.createElement('p'); n2.className = 'note';
+  n2.textContent = `並んだときの値は、写真から測った「キャラクターの色がパッケージのほかの所と同じ割合」から、まぎれる強さ（${k.camo}）と並んで目立つ強さ（${k.gain}）を決め、「1個の値 ×（1 + 目立つ強さ × p）×（1 − まぎれる強さ × p）」で出した推定値。p ＝ 1 − 1/√個数（数が増えるほど効果が頭打ちになる）。${STACK[it.name] ? '' : 'この商品はまだ写真から測っていないので、まぎれる強さは仮の値。'}`;
+  sec.append(n2);
+  return sec;
+}
+function openDetail(it) {
+  const box = $('#detail'), ph = PHOTOS[it.name], cd = CHAR_DATA[it.name];
+  lastFocusEl = document.activeElement; detailFor = it; box.hidden = false; box.replaceChildren();
+  const card = document.createElement('div'); card.className = 'card'; box.append(card);
+  box.onclick = e => { if (e.target === box) closeDetail(); };
+  const x = document.createElement('button'); x.className = 'x'; x.textContent = '×'; x.setAttribute('aria-label', '閉じる'); x.onclick = closeDetail;
+  const pic = document.createElement('div'); pic.className = 'pic';
+  if (ph) {
+    const cv = document.createElement('canvas'); cv.setAttribute('role', 'img'); cv.setAttribute('aria-label', it.name + 'のパッケージ'); pic.append(cv);
+    const sw = document.createElement('div'); sw.className = 'side';
+    const btns = ['表', '裏'].map((t, i) => { const b = document.createElement('button'); b.textContent = t; b.setAttribute('aria-pressed', i === 0); b.onclick = () => { btns.forEach((bb, j) => bb.setAttribute('aria-pressed', j === i)); drawPackage(cv, it, i); }; return b; });
+    sw.append(...btns); pic.append(sw);
+    requestAnimationFrame(() => drawPackage(cv, it, 0));
+  } else {
+    const p = document.createElement('p'); p.style.cssText = 'color:var(--sub);font-size:13px;text-align:center'; p.textContent = 'この商品はまだ写真がない（売り場では簡単な立体で表している）'; pic.append(p);
+  }
+  const txt = document.createElement('div'); txt.className = 'txt';
+  const h2 = document.createElement('h2'); h2.textContent = it.name;
+  const wh = document.createElement('p'); wh.className = 'where'; wh.textContent = it.where;
+  const dl = document.createElement('dl');
+  const row = (k, v) => { const dt = document.createElement('dt'), dd = document.createElement('dd'); dt.textContent = k; if (v instanceof Node) dd.append(v); else dd.textContent = v; dl.append(dt, dd); return dd; };
+  if (!it.chara) {
+    row('キャラクター', 'なし');
+    row('キャラクターの割合', '0 %');
+    row('視認領域', 'なし（キャラクターシグナルを出さない）');
+  } else {
+    row('キャラクター', CHARA_NAME[it.name] || '名前は分かっていない');
+    if (cd) {
+      const m = document.createElement('div'); m.innerHTML = '<span></span><div class="meter"><i></i></div>';
+      m.querySelector('span').textContent = (cd.ratio * 100).toFixed(1) + ' %'; m.querySelector('i').style.width = Math.min(100, cd.ratio * 100) + '%';
+      row('パッケージに対するキャラクターの割合', m);
+      row('キャラクターの大きさ', `約 ${cd.wCm} × ${cd.hCm} cm`);
+      row('パッケージの大きさ', `長い辺 約 ${cd.pkgCm} cm`);
+      row('まわりとの明るさの差', `${cd.contrast.toFixed(2)}（0〜1、大きいほど目立つ）`);
+      row('色の鮮やかさ', `${cd.colorful.toFixed(0)}（0〜100くらい）`);
+    } else row('キャラクターの割合', 'まだ測っていない');
+    const r = document.createElement('div'); r.className = 'reach'; r.textContent = Math.round(it.r0 * 100) + ' cm';
+    const rr = row('視認領域（1個だけのとき）', r);
+    const tag = document.createElement('span'); tag.className = 'kari'; tag.textContent = it.name in MEASURED ? '実測' : cd ? '推定' : '仮の値'; rr.append(tag);
+    const mine = points.filter(q => q.a === it || q.b === it);
+    { const r2 = document.createElement('div'); r2.className = 'reach'; r2.textContent = Math.round(reachAt(it, it.count) * 100) + ' cm';
+      row(`視認領域（売り場どおり ${it.count}個 積んだとき）`, r2); }
+    row('シグナルポイント', mine.length ? `${mine.length} か所（${[...new Set(mine.map(q => (q.a === it ? q.b : q.a).name))].join('、')}）` : 'ほかのキャラ付き商品とは交わらない');
+  }
+  const note = document.createElement('p'); note.className = 'note';
+  note.textContent = cd ? `視認領域は、キャラクターの形が見分けられる見かけの大きさを1°として「キャラクターの大きさ × 57.3」で出し、まわりとの明るさの差（×${cd.fc}）と色の鮮やかさ（×${cd.fcol}）で補正した推定値。売り場全体の図では、この距離を「届く距離の倍率」で伸び縮みさせて描いている。キャラクターの範囲は写真の上で四角に囲んだもの、大きさはパッケージの長い辺のおおよその実寸から換算した。`
+    : it.chara ? 'この商品はまだ写真からキャラクターを測っていないので、視認領域は仮の値。' : 'キャラクターが載っていない商品は、キャラクターシグナルを出さない。';
+  txt.append(h2, wh, dl);
+  if (it.chara) txt.append(stackSection(it));
+  txt.append(note);
+  card.append(x, pic, txt);
+  x.focus();
+}
+
+function resize() {
+  const w = stage.clientWidth, h = stage.clientHeight, a = w / h; rd.setSize(w, h, false);
+  pcam.aspect = a; pcam.fov = a < 1 ? 68 : 55; pcam.updateProjectionMatrix();
+  const H = Math.max(span * 0.62, (span * 0.62) / a * 1.1);   // 野菜コーナー全体が収まる高さの半分
+  Object.assign(ocam, { left: -H * a, right: H * a, top: H, bottom: -H }); ocam.updateProjectionMatrix();
+}
+addEventListener('resize', resize); resize();
+rebuild();
+let lastNow = null;
+rd.setAnimationLoop(now => {
+  if (tween) {
+    const k = Math.min(1, (now - tween.s) / 900), e = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
+    pcam.position.lerpVectors(tween.p0, tween.p1, e); ctlP.target.lerpVectors(tween.t0, tween.t1, e);
+    if (k === 1) { tween = null; if (walkOn()) needSync = true; }
+    else pcam.lookAt(ctlP.target);
+  }
+  const dt = Math.min(0.05, (now - (lastNow ?? now)) / 1000); lastNow = now;
+  if (walkOn() && !tween) walkTick(dt); else if (!tween || view === 'vMap') ctl.update();
+  animateSignals(now); stepStack(now); stepMarker(now);
+  rd.render(scene, cam);
+  updateTags();
+});
+</script>
+</body>
+</html>
